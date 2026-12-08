@@ -55,8 +55,15 @@ function formCriar() {
     });
     if (error) throw new Error(mensagemErro(error));
     if (!data.session) {
-      throw new Error("Conta criada, mas o Supabase está pedindo confirmação de e-mail. " +
-        "Desative em Authentication > Providers > Email > Confirm email.");
+      // Conta criada sem sessão (confirmação de e-mail ligada): tenta entrar direto
+      const ent = await sb.auth.signInWithPassword({ email: emailDoUsuario(usuario), password: v.senha });
+      if (ent.error) throw new Error(mensagemErro(ent.error));
+    }
+    const { data: { user } } = await sb.auth.getUser();
+    const { data: perfil } = await sb.from("usuarios").select("id").eq("id", user.id).maybeSingle();
+    if (!perfil) {
+      await sb.auth.signOut();
+      throw new Error("A conta foi criada, mas o perfil não. Rode supabase/CORRIGIR_LOGIN.sql no Supabase e entre pela aba Entrar.");
     }
     const codigo = await rpc("gerar_codigo_recuperacao");
     mostrarCodigo(codigo, aposLogin);

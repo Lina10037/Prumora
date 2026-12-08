@@ -12,9 +12,15 @@ export const USUARIO_VALIDO = /^[a-z0-9._]{3,30}$/;
 export function mensagemErro(e) {
   const m = e?.message || String(e);
   if (/Invalid login credentials/i.test(m)) return "Usuário ou senha inválidos.";
-  if (/User already registered/i.test(m)) return "Este nome de usuário já está em uso.";
+  if (/User already registered/i.test(m)) return "Este nome de usuário já está em uso. Se a conta é sua, use a aba Entrar.";
+  if (/Email not confirmed/i.test(m)) return "Conta ainda não liberada no servidor. Rode o arquivo supabase/CORRIGIR_LOGIN.sql no Supabase.";
+  if (/sending confirmation|confirmation email/i.test(m)) return "O Supabase está tentando enviar e-mail de confirmação. Rode supabase/CORRIGIR_LOGIN.sql e desligue Confirm email.";
+  if (/Database error saving new user/i.test(m)) return "O banco do Prumora não está instalado no Supabase. Rode supabase/PRUMORA_COLAR_NO_SUPABASE.sql.";
+  if (/Signups not allowed/i.test(m)) return "Cadastro desativado no Supabase (Authentication > Sign In / Providers > Allow new users to sign up).";
+  if (/invalid.*email|email.*invalid/i.test(m)) return "O Supabase recusou o login interno. Avise o suporte do Prumora.";
   if (/duplicate key.*usuario/i.test(m)) return "Este nome de usuário já está em uso.";
   if (/Password should be at least/i.test(m)) return "A senha precisa ter pelo menos 8 caracteres.";
+  if (/coerce the result to a single JSON object/i.test(m)) return "Sua conta existe, mas está sem perfil no banco. Rode supabase/CORRIGIR_LOGIN.sql no Supabase.";
   if (/row-level security/i.test(m)) return "Você não tem permissão para isso.";
   if (/rate limit/i.test(m)) return "Muitas tentativas. Aguarde alguns minutos.";
   if (/Failed to fetch|NetworkError/i.test(m)) return "Sem conexão com o servidor.";
