@@ -18,7 +18,12 @@ const pctObra = (o) => {
 };
 
 async function inicioGestor(app) {
-  const obras = await q(sb.from("obras").select("*, etapas(percentual, parent_id)").eq("gestor_id", estado.eu.id).order("criado_em", { ascending: false }));
+  const [proprias, comoFin] = await Promise.all([
+    q(sb.from("obras").select("*, etapas(percentual, parent_id)").eq("gestor_id", estado.eu.id).order("criado_em", { ascending: false })),
+    q(sb.from("obra_membros").select("obras(*, etapas(percentual, parent_id))").eq("usuario_id", estado.eu.id).eq("status", "ativo")),
+  ]);
+  const extras = comoFin.map((m) => m.obras).filter(Boolean).map((o) => ({ ...o, _financeiro: true }));
+  const obras = [...proprias, ...extras];
   const capas = await urlsAssinadas("fotos", obras.map((o) => o.foto_capa));
   const ativas = obras.filter((o) => o.status !== "finalizada");
   const orcTotal = ativas.reduce((s, o) => s + Number(o.orcamento_total || 0), 0);
@@ -68,7 +73,7 @@ function cartaoObra(o, capaUrl, extra) {
     h("div", { class: "capa", style: capaUrl ? { backgroundImage: `url("${capaUrl}")` } : null },
       selo(st, cor), capaUrl ? null : icone("obras", { tam: 44 })),
     h("div", { class: "corpo" },
-      h("strong", null, o.nome),
+      h("strong", null, o.nome, o._financeiro ? [" ", selo("Financeiro", "roxo")] : null),
       h("small", null, [o.endereco, o.cidade].filter(Boolean).join(" · ") || "Sem endereço"),
       h("div", { class: "linha" }, h("small", null, "Progresso"), h("strong", null, `${pct}%`)),
       barra(pct),

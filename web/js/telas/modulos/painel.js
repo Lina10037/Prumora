@@ -15,7 +15,10 @@ export async function render(ctx, el) {
     pend("caminhao", ctx.gestor ? "Entregas previstas" : "Entregas / compras para receber", p.entregas_previstas, "compras"),
     pend("almoxarifado", "Pedidos de retirada", p.retiradas_pendentes, "almoxarifado"),
     pend("cronograma", "Minhas tarefas abertas", p.minhas_tarefas, "cronograma"),
-    pend("ferramentas", "Ferramentas emprestadas", p.ferramentas_emprestadas, "ferramentas")));
+    pend("ferramentas", "Ferramentas emprestadas", p.ferramentas_emprestadas, "ferramentas"),
+    ctx.gestor && p.ferramentas_quebradas ? pend("alerta", "Ferramentas quebradas", p.ferramentas_quebradas, "ferramentas") : null),
+    r.ultimo_impedimento ? h("p", { class: "alerta", style: { marginTop: ".7rem" } }, icone("alerta", { tam: 16 }),
+      ` Último problema registrado: ${r.ultimo_impedimento.situacao === "parada" ? "obra parada" : r.ultimo_impedimento.situacao === "remanejada" ? "equipe remanejada" : "ocorrência"}${r.ultimo_impedimento.impedimento ? " (" + r.ultimo_impedimento.impedimento.replaceAll("_", " ") + ")" : ""} em ${data(r.ultimo_impedimento.data)}.`) : null);
 
   const etapas = cartao("Etapas", h("a", { href: link("cronograma") }, "Ver etapas e tarefas"),
     tabela([
@@ -48,7 +51,7 @@ export async function render(ctx, el) {
       { t: "Mínimo", v: (x) => `${num(x.minimo, 3)} ${x.unidade}`, classe: "num" },
     ], r.alertas_estoque)) : null;
 
-  if (!ctx.gestor) {
+  if (!r.custos) {
     return limpar(el,
       h("div", { class: "kpis" },
         kpi("Progresso da obra", `${r.progresso}%`, "média das etapas"),

@@ -1,12 +1,15 @@
-import { sb, q, data, hoje } from "../../sb.js";
-import { h, limpar, secao, modal, formulario, aviso, botao, confirmar } from "../../ui.js";
+import { sb, q, rpc, data, hoje } from "../../sb.js";
+import { h, limpar, secao, modal, formulario, aviso, botao, confirmar, selo } from "../../ui.js";
+import { icone } from "../../icones.js";
+import { IMPEDIMENTOS, nomeImp } from "../../constantes.js";
 
 const CLIMA = [["", "—"], ["Sol", "Sol"], ["Nublado", "Nublado"], ["Chuva", "Chuva"], ["Chuva forte (parado)", "Chuva forte (parado)"]];
 
 export async function render(ctx, el, filtroEtapa = "") {
   const obra = ctx.obra.id;
-  const [registros, fotos] = await Promise.all([
+  const [registros, fotos, apont] = await Promise.all([
     q(sb.from("diario").select("*, usuarios(nome_exibicao)").eq("obra_id", obra).order("data", { ascending: false }).order("criado_em", { ascending: false }).limit(60)),
+    q(sb.from("apontamentos").select("*, usuarios(nome_exibicao), tarefas(titulo, etapa_id)").eq("obra_id", obra).not("diario_id", "is", null).order("criado_em", { ascending: false }).limit(300)),
     (() => { let c = sb.from("fotos").select("*").eq("obra_id", obra).order("tirada_em", { ascending: false }).limit(200);
              if (filtroEtapa) c = c.eq("etapa_id", filtroEtapa); return q(c); })(),
   ]);
@@ -36,10 +39,18 @@ export async function render(ctx, el, filtroEtapa = "") {
       h("p", { class: "dica" }, "Fotografe os conduítes e a passagem do fio neutro antes do reboco."),
       filtro,
       fotos.length ? h("div", { class: "galeria" }, fotos.map(miniatura)) : h("p", { class: "vazio" }, "Nenhuma foto.")),
-    secao("Diário de obra", registros.length ? registros.map((r) => h("article", { class: "diario" },
+    secao("Diário de obra", registros.length ? registros.map((r) => h("article", { class: "diario" + (r.situacao !== "normal" ? " com-impedimento" : "") },
       h("div", { class: "linha" }, h("strong", null, data(r.data)), h("small", null, `${r.clima || ""} · ${r.usuarios?.nome_exibicao}`)),
+      r.situacao !== "normal" || r.impedimento ? h("div", { class: "acoes-linha" },
+        r.situacao === "parada" ? selo("Obra parada", "vermelho") : r.situacao === "remanejada" ? selo("Equipe remanejada", "amarelo") : null,
+        r.impedimento ? selo(nomeImp(r.impedimento), "vermelho") : null,
+        r.etapa_parada ? h("small", null, ` Parou: ${ctx.nomeEtapa(r.etapa_parada)}`) : null,
+        r.remanejado_para ? h("small", null, ` → foi para: ${ctx.nomeEtapa(r.remanejado_para)}`) : null) : null,
       r.equipe ? h("p", null, h("small", null, "Equipe: "), r.equipe) : null,
       h("p", null, r.texto),
+      apont.some((a) => a.diario_id === r.id) ? h("ul", { class: "linha-tempo" }, apont.filter((a) => a.diario_id === r.id).map((a) =>
+        h("li", null, h("strong", null, a.usuarios?.nome_exibicao), a.situacao === "concluida" ? " concluiu " : ` deixou em ${a.percentual}% `,
+          h("em", null, a.tarefas?.titulo), h("small", null, ` · ${ctx.nomeEtapa(a.tarefas?.etapa_id)}`)))) : null,
       r.ocorrencias ? h("p", { class: "alerta" }, "Ocorrências: ", r.ocorrencias) : null,
       h("div", { class: "galeria peq" }, fotos.filter((f) => f.diario_id === r.id).map(miniatura)),
       pode && (r.autor_id === ctx.eu.id || ctx.gestor) ? botao("+ Fotos neste dia", () => enviarFotos(ctx, r, recarregar), "sec peq") : null,
@@ -52,21 +63,51 @@ async function urlsAssinadas(caminhos) {
   return Object.fromEntries((lista || []).map((x) => [x.path, x.signedUrl]));
 }
 
-function novoRegistro(ctx, recarregar) {
-  modal("Registro do dia", (fechar) => formulario([
-    { nome: "data", rotulo: "Data", tipo: "date", obrigatorio: true, valor: hoje() },
-    { nome: "clima", rotulo: "Clima", tipo: "select", opcoes: CLIMA },
-    { nome: "equipe", rotulo: "Equipe presente", placeholder: "João (pedreiro), Carlos (servente)…" },
-    { nome: "texto", rotulo: "Serviços executados", tipo: "textarea", obrigatorio: true, linhas: 4 },
-    { nome: "ocorrencias", rotulo: "Ocorrências", tipo: "textarea", linhas: 2 },
-    { nome: "etapa_id", rotulo: "Etapa das fotos", tipo: "select", opcoes: [["", "—"], ...ctx.opcoesEtapas()] },
-    { nome: "arquivos", rotulo: "Fotos", tipo: "arquivo", aceita: "image/*", multiplo: true },
-  ], async (v) => {
-    const { arquivos, etapa_id, ...dados } = v;
-    const reg = await q(sb.from("diario").insert({ ...dados, obra_id: ctx.obra.id, autor_id: ctx.eu.id }).select().single());
-    await subir(ctx, arquivos, { etapa_id, diario_id: reg.id, tirada_em: dados.data });
-    fechar(); aviso("Registro salvo."); recarregar();
-  }), { largo: true });
+async function novoRegistro(ctx, recarregar) {
+  const tarefas = await q(sb.from("tarefas").select("*").eq("obra_id", ctx.obra.id).neq("status", "concluida").order("criado_em"));
+  const minhas = ctx.perms.especialidades || [];
+  const espDe = (t) => { const e = ctx.etapas.find((x) => x.id === t.etapa_id); const p = e && ctx.etapas.find((x) => x.id === e.parent_id); return t.especialidade || e?.especialidade || p?.especialidade || null; };
+  const possiveis = tarefas.filter((t) => ctx.gestor || t.responsavel_id === ctx.eu.id || !espDe(t) || minhas.includes(espDe(t)));
+  const escolhas = possiveis.map((t) => ({ t, sel: h("select", null, [["", "Não trabalhei"], ["100", "Terminei"], ["25", "Fiz até 25%"], ["50", "Fiz até 50%"], ["75", "Fiz até 75%"], ["90", "Fiz até 90%"]]
+    .map(([v, x]) => h("option", { value: v }, x))) }));
+
+  modal("Registro do dia", (fechar) => {
+    const form = formulario([
+      { nome: "data", rotulo: "Data", tipo: "date", obrigatorio: true, valor: hoje() },
+      { nome: "clima", rotulo: "Clima", tipo: "select", opcoes: CLIMA },
+      { nome: "situacao", rotulo: "Como foi o dia", tipo: "select", valor: "normal",
+        opcoes: [["normal", "Trabalho normal"], ["parada", "Obra parada"], ["remanejada", "Parou uma etapa e fomos para outra"]] },
+      { nome: "impedimento", rotulo: "Motivo (se teve problema)", tipo: "select", opcoes: [["", "Nenhum"], ...IMPEDIMENTOS] },
+      { nome: "etapa_parada", rotulo: "Etapa que parou", tipo: "select", opcoes: [["", "—"], ...ctx.opcoesEtapas()] },
+      { nome: "remanejado_para", rotulo: "Foi trabalhar em", tipo: "select", opcoes: [["", "—"], ...ctx.opcoesEtapas()], dica: "Para não parar a obra; depois volta para a etapa que parou." },
+      { nome: "equipe", rotulo: "Equipe presente", placeholder: "João (pedreiro), Carlos (servente)…" },
+      { nome: "texto", rotulo: "Resumo do dia", tipo: "textarea", obrigatorio: true, linhas: 3 },
+      { nome: "ocorrencias", rotulo: "Detalhes do problema", tipo: "textarea", linhas: 2, placeholder: "Ex.: faltou cimento, chegou só às 14h" },
+      { nome: "etapa_id", rotulo: "Etapa das fotos", tipo: "select", opcoes: [["", "—"], ...ctx.opcoesEtapas()] },
+      { nome: "arquivos", rotulo: "Fotos", tipo: "arquivo", aceita: "image/*", multiplo: true },
+    ], async (v) => {
+      const { arquivos, etapa_id, ...dados } = v;
+      for (const k of ["impedimento", "etapa_parada", "remanejado_para"]) if (!dados[k]) dados[k] = null;
+      if (dados.situacao !== "normal" && !dados.impedimento) throw new Error("Informe o motivo da obra parar ou mudar de etapa.");
+      const reg = await q(sb.from("diario").insert({ ...dados, obra_id: ctx.obra.id, autor_id: ctx.eu.id }).select().single());
+      let n = 0;
+      for (const x of escolhas) {
+        if (!x.sel.value) continue;
+        await rpc("apontar", { p_tarefa: x.t.id, p_percentual: Number(x.sel.value) === 100 ? 100 : Math.min(95, Math.max(Number(x.sel.value), x.t.percentual)), p_data: dados.data, p_diario: reg.id });
+        n++;
+      }
+      await subir(ctx, arquivos, { etapa_id, diario_id: reg.id, tirada_em: dados.data });
+      fechar(); aviso(n ? `Registro salvo com ${n} tarefa(s) atualizada(s).` : "Registro salvo."); recarregar();
+    });
+    if (escolhas.length) {
+      form.insertBefore(h("fieldset", null, h("legend", null, "Tarefas que você trabalhou hoje"),
+        h("p", { class: "dica", style: { marginTop: 0 } }, "Marque o quanto ficou pronto. A barra da tarefa e da etapa sobe sozinha."),
+        h("div", { class: "lista-apont" }, escolhas.map((x) => h("div", { class: "linha" },
+          h("span", null, h("strong", null, x.t.titulo), h("br"), h("small", null, `${ctx.nomeEtapa(x.t.etapa_id)} · está em ${x.t.percentual}%`)), x.sel)))),
+        form.querySelector(".campo:has([name=etapa_id])"));
+    }
+    return form;
+  }, { largo: true });
 }
 
 function enviarFotos(ctx, registro, recarregar) {

@@ -43,6 +43,10 @@ supabase/agendamento_coletor.sql   agenda o coletor (rodar uma vez)
 4. `supabase/migrations/20261208000004_prumora_notificacoes_realtime.sql`
 5. `supabase/migrations/20261208000005_prumora_permissoes.sql`
 6. `supabase/migrations/20261208000006_prumora_v2.sql`
+7. `supabase/migrations/20261208000007_prumora_v3.sql`
+
+Ou cole de uma vez só `supabase/PRUMORA_COLAR_NO_SUPABASE.sql` (banco vazio).
+Já tem o banco da versão anterior? Rode só `supabase/ATUALIZAR_V3.sql`.
 
 **Opção B — pelo GitHub Actions:** crie os secrets `SUPABASE_ACCESS_TOKEN` e `SUPABASE_DB_PASSWORD`
 e rode o workflow **Publicar banco e funções** com a opção `banco`.

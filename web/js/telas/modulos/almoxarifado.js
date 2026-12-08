@@ -1,112 +1,191 @@
-import { sb, q, rpc, num, moeda, dataHora } from "../../sb.js";
-import { h, limpar, secao, tabela, selo, modal, formulario, aviso, botao } from "../../ui.js";
+import { sb, q, rpc, num, moeda, data, dataHora } from "../../sb.js";
+import { h, limpar, cartao, tabela, selo, modal, formulario, aviso, botao } from "../../ui.js";
+import { icone } from "../../icones.js";
+import { CATEGORIAS_MATERIAL } from "../../constantes.js";
 
-const TIPOS_ITEM = [["consumivel", "Consumível"], ["epi", "EPI"], ["ferramenta", "Ferramenta (catálogo)"]];
+const TIPOS_ITEM = [["consumivel", "Material / consumível"], ["epi", "EPI"], ["acessorio", "Acessório de ferramenta (desgaste)"]];
 const NOME_MOV = {
   entrada_compra: "Entrada (compra)", entrada_avulsa: "Entrada avulsa", saida_uso: "Saída para uso", devolucao: "Devolução",
   transferencia_saida: "Transferência (saída)", transferencia_entrada: "Transferência (entrada)", perda: "Perda/avaria",
-  ajuste_mais: "Ajuste +", ajuste_menos: "Ajuste −", estorno: "Estorno",
+  ajuste_mais: "Ajuste +", ajuste_menos: "Ajuste −", estorno: "Estorno", venda: "Venda de sobra", doacao: "Doação de sobra",
+  devolucao_compra: "Devolução ao fornecedor",
 };
 const ST_RET = { pendente: ["Pendente", "azul"], aprovada: ["Aprovada", "verde"], recusada: ["Recusada", "vermelho"], cancelada: ["Cancelada", "cinza"] };
+let filtroTexto = "", filtroTipo = "todos";
+
+const unidadesDe = (i) => [[i.unidade, 1], ...(i.unidades_uso || []).filter((u) => u.unidade && u.fator > 0).map((u) => [u.unidade, Number(u.fator)])];
 
 export async function render(ctx, el) {
   const obra = ctx.obra.id;
-  const [itens, saldos, retiradas, movs] = await Promise.all([
+  const [itens, saldos, retiradas, movs, ferramentas, lotes] = await Promise.all([
     q(sb.from("itens").select("*").eq("ativo", true).neq("tipo", "ferramenta").order("nome")),
-    q(sb.from("estoque_saldos").select("*, itens(nome, unidade, estoque_minimo, custo_medio, tipo)").eq("obra_id", obra)),
-    q(sb.from("retiradas").select("*, itens(nome, unidade), usuarios!retiradas_solicitante_id_fkey(nome_exibicao)")
+    q(sb.from("estoque_saldos").select("*").eq("obra_id", obra)),
+    q(sb.from("retiradas").select("*, itens(nome, unidade, codigo), usuarios!retiradas_solicitante_id_fkey(nome_exibicao), ferramentas(nome, codigo)")
       .eq("obra_id", obra).order("criado_em", { ascending: false }).limit(100)),
-    q(sb.from("movimentacoes").select("*, itens(nome, unidade), usuarios!movimentacoes_usuario_id_fkey(nome_exibicao)")
-      .eq("obra_id", obra).order("criado_em", { ascending: false }).limit(100)),
+    q(sb.from("movimentacoes").select("*, itens(nome, unidade, codigo), usuarios!movimentacoes_usuario_id_fkey(nome_exibicao), ferramentas(nome, codigo)")
+      .eq("obra_id", obra).order("criado_em", { ascending: false }).limit(150)),
+    q(sb.from("ferramentas").select("id, nome, codigo, usa_acessorio, estado").eq("usa_acessorio", true).order("nome")),
+    ctx.financeiro ? q(sb.from("estoque_lotes").select("*, fornecedores(nome)").eq("obra_id", obra).gt("quantidade_restante", 0).order("criado_em")) : Promise.resolve([]),
   ]);
   const estornados = new Set(movs.filter((m) => m.estorno_de).map((m) => m.estorno_de));
   const recarregar = () => render(ctx, el);
   const pode = ctx.pode("almoxarifado");
-  const opItens = itens.map((i) => [i.id, `${i.nome} (${i.unidade})`]);
+  const saldoDe = (id) => saldos.find((s) => s.item_id === id) || { quantidade: 0, aberto: 0 };
+  const lotesDe = (id) => lotes.filter((l) => l.item_id === id);
+  const valorDe = (id) => lotesDe(id).reduce((t, l) => t + l.quantidade_restante * l.custo_unitario, 0);
+  const auxilio = { itens, saldoDe, ferramentas, recarregar };
 
-  if (pode) ctx.fab({ texto: "Pedir retirada", icone: "almoxarifado", fn: () => pedir(ctx, "retirada", opItens, recarregar) });
+  const lista = h("div");
+  const desenhar = () => {
+    const t = filtroTexto.trim().toLowerCase();
+    const filtrados = itens.filter((i) =>
+      (filtroTipo === "todos" ? i.situacao !== "parado" : filtroTipo === "parado" ? i.situacao === "parado" : i.tipo === filtroTipo && i.situacao !== "parado") &&
+      (!t || `${i.nome} ${i.codigo} ${i.categoria || ""}`.toLowerCase().includes(t)) &&
+      (ctx.gestor || Number(saldoDe(i.id).quantidade) > 0));
+    limpar(lista, tabela([
+      { t: "Código", v: (i) => h("code", null, i.codigo) },
+      { t: "Material", v: (i) => [h("strong", null, i.nome), i.categoria ? h("small", null, ` · ${i.categoria}`) : null,
+          i.tipo === "acessorio" ? [" ", selo("Acessório", "roxo")] : i.tipo === "epi" ? [" ", selo("EPI", "azul")] : null,
+          i.uso_geral ? [" ", selo("Uso geral", "cinza")] : null, i.situacao === "parado" ? [" ", selo("Parado", "amarelo")] : null] },
+      { t: "Saldo", v: (i) => {
+          const s = saldoDe(i.id);
+          const baixo = i.estoque_minimo > 0 && s.quantidade < i.estoque_minimo;
+          return [h("strong", { class: baixo ? "alerta" : "" }, `${num(s.quantidade, 3)} ${i.unidade}`),
+            Number(s.aberto) > 0 ? [" ", selo(`${num(s.aberto, 3)} ${i.unidade} aberto`, "amarelo")] : null,
+            baixo ? [" ", selo("abaixo do mínimo", "vermelho")] : null];
+        }, classe: "num" },
+      ctx.financeiro ? { t: "Valor em estoque", v: (i) => lotesDe(i.id).length
+          ? h("button", { type: "button", class: "fantasma", onclick: () => verLotes(i, lotesDe(i.id)) }, moeda(valorDe(i.id)), lotesDe(i.id).length > 1 ? ` (${lotesDe(i.id).length} lotes)` : "")
+          : "—", classe: "num" } : null,
+      ctx.gestor ? { t: "", v: (i) => h("button", { type: "button", class: "fantasma", onclick: () => editarItem(i, recarregar), "aria-label": "Editar" }, icone("editar", { tam: 16 })) } : null,
+    ].filter(Boolean), filtrados, { vazio: "Nenhum material com esse filtro." }));
+  };
+  desenhar();
+
+  if (pode) ctx.fab({ texto: "Pedir retirada", icone: "almoxarifado", fn: () => pedir(ctx, "retirada", auxilio) });
+
   limpar(el,
     pode ? h("div", { class: "barra-acoes" },
-      botao("Pedir retirada", () => pedir(ctx, "retirada", opItens, recarregar)),
-      botao("Devolver sobra", () => pedir(ctx, "devolucao", opItens, recarregar), "sec"),
-      ctx.gestor ? botao("Movimentar estoque", () => movimentar(ctx, opItens, recarregar), "sec") : null,
-      ctx.gestor ? botao("Transferir p/ outra obra", () => transferir(ctx, opItens, recarregar), "sec") : null,
-      ctx.gestor ? botao("Inventário", () => inventario(ctx, saldos, recarregar), "sec") : null) : null,
+      botao("Pedir retirada", () => pedir(ctx, "retirada", auxilio), "ouro"),
+      botao("Devolver sobra", () => pedir(ctx, "devolucao", auxilio), "sec"),
+      ctx.gestor ? botao("+ Material", () => editarItem(null, recarregar), "sec") : null,
+      ctx.gestor ? botao("Movimentar", () => movimentar(ctx, itens, recarregar), "sec") : null,
+      ctx.gestor ? botao("Transferir", () => transferir(ctx, itens, recarregar), "sec") : null,
+      ctx.gestor ? botao("Inventário", () => inventario(ctx, itens, saldoDe, recarregar), "sec") : null,
+      ctx.financeiro ? botao("Vender / doar sobra", () => sobra(ctx, itens, saldoDe, recarregar), "sec") : null) : null,
+    cartao("Estoque da obra", null,
+      h("div", { class: "filtros" },
+        h("label", { class: "busca" }, icone("busca", { tam: 18 }),
+          h("input", { type: "search", placeholder: "Buscar por nome ou código (MAT-…)", value: filtroTexto, oninput: (e) => { filtroTexto = e.target.value; desenhar(); } })),
+        h("div", { class: "chips" }, [["todos", "Todos"], ["consumivel", "Materiais"], ["acessorio", "Acessórios"], ["epi", "EPI"], ["parado", "Parados"]].map(([k, t]) =>
+          h("button", { type: "button", class: "chip" + (k === filtroTipo ? " ativa" : ""), onclick: (e) => {
+            filtroTipo = k; e.currentTarget.parentNode.querySelectorAll(".chip").forEach((c) => c.classList.toggle("ativa", c === e.currentTarget)); desenhar(); } }, t)))),
+      lista),
 
-    secao("Saldo nesta obra", tabela([
-      { t: "Item", v: (s) => s.itens.nome },
-      { t: "Saldo", v: (s) => {
-          const baixo = s.itens.estoque_minimo > 0 && s.quantidade < s.itens.estoque_minimo;
-          return [`${num(s.quantidade, 3)} ${s.itens.unidade}`, baixo ? [" ", selo("abaixo do mínimo", "vermelho")] : null];
-        } },
-      { t: "Mínimo", v: (s) => `${num(s.itens.estoque_minimo, 3)}` },
-      ctx.gestor ? { t: "Valor", v: (s) => moeda(s.quantidade * s.itens.custo_medio) } : null,
-    ].filter(Boolean), saldos.filter((s) => Number(s.quantidade) !== 0 || s.itens.estoque_minimo > 0),
-      { vazio: "Sem itens em estoque. O estoque entra pelas compras entregues ou por entrada avulsa." })),
-
-    secao(ctx.gestor ? "Pedidos de retirada e devolução" : "Meus pedidos", tabela([
+    cartao(ctx.gestor ? "Pedidos de retirada e devolução" : "Meus pedidos", null, tabela([
       { t: "Quando", v: (r) => dataHora(r.criado_em) },
       { t: "Quem", v: (r) => r.usuarios?.nome_exibicao },
-      { t: "Pedido", v: (r) => `${r.tipo === "retirada" ? "Retirar" : "Devolver"} ${num(r.quantidade, 3)} ${r.itens.unidade} de ${r.itens.nome}` },
-      { t: "Etapa", v: (r) => ctx.nomeEtapa(r.etapa_id) },
-      { t: "Situação", v: (r) => { const [t, c] = ST_RET[r.status]; return [selo(t, c), r.observacao ? h("small", null, ` ${r.observacao}`) : null]; } },
+      { t: "Pedido", v: (r) => [`${r.tipo === "retirada" ? "Retirar" : "Devolver"} ${num(r.quantidade, 3)} ${r.itens.unidade} de ${r.itens.nome}`,
+          r.unidade_informada && r.unidade_informada !== r.itens.unidade ? h("small", null, ` (${num(r.quantidade_informada, 3)} ${r.unidade_informada})`) : null,
+          r.aberta ? [" ", selo("embalagem aberta", "amarelo")] : null] },
+      { t: "Para", v: (r) => r.ferramentas ? `${r.ferramentas.nome} (${r.ferramentas.codigo})` : ctx.nomeEtapa(r.etapa_id) },
+      { t: "Situação", v: (r) => [selo(...ST_RET[r.status]), r.observacao ? h("small", null, ` ${r.observacao}`) : null] },
       { t: "", v: (r) => r.status !== "pendente" ? null
           : ctx.gestor ? h("div", { class: "acoes-linha" },
-              botao("Aprovar", async () => { await rpc("decidir_retirada", { p_id: r.id, p_aprovar: true }); aviso("Aprovado e lançado no estoque."); recarregar(); }, "peq"),
+              botao("Aprovar", async () => { await rpc("decidir_retirada", { p_id: r.id, p_aprovar: true }); aviso("Aprovado e lançado."); recarregar(); }, "verde peq"),
               botao("Recusar", () => recusarRetirada(r, recarregar), "sec peq"))
           : r.solicitante_id === ctx.eu.id ? botao("Cancelar", async () => { await rpc("cancelar_retirada", { p_id: r.id }); recarregar(); }, "sec peq") : null },
     ], retiradas, { vazio: "Nenhum pedido." })),
 
-    ctx.gestor ? secao("Catálogo de itens",
-      h("p", { class: "dica" }, "O catálogo é seu e vale para todas as suas obras."),
-      botao("+ Novo item", () => editarItem(null, recarregar), "sec peq"),
-      tabela([
-        { t: "Item", v: (i) => i.nome },
-        { t: "Tipo", v: (i) => TIPOS_ITEM.find((t) => t[0] === i.tipo)?.[1] },
-        { t: "Unidade", v: (i) => i.unidade },
-        { t: "Mínimo", v: (i) => num(i.estoque_minimo, 3) },
-        { t: "Custo médio", v: (i) => moeda(i.custo_medio) },
-        { t: "", v: (i) => botao("Editar", () => editarItem(i, recarregar), "sec peq") },
-      ], itens)) : null,
-
-    secao("Movimentações recentes", tabela([
+    cartao("Movimentações", null, tabela([
       { t: "Quando", v: (m) => dataHora(m.criado_em) },
       { t: "Tipo", v: (m) => NOME_MOV[m.tipo] },
-      { t: "Item", v: (m) => m.itens.nome },
-      { t: "Qtd.", v: (m) => `${m.sinal > 0 ? "+" : "−"}${num(m.quantidade, 3)} ${m.itens.unidade}` },
-      { t: "Etapa", v: (m) => ctx.nomeEtapa(m.etapa_id) },
+      { t: "Material", v: (m) => [h("code", null, m.itens.codigo), ` ${m.itens.nome}`] },
+      { t: "Qtd.", v: (m) => h("span", { class: m.sinal > 0 ? "positivo" : "" }, `${m.sinal > 0 ? "+" : "−"}${num(m.quantidade, 3)} ${m.itens.unidade}`), classe: "num" },
+      ctx.financeiro ? { t: "Custo un.", v: (m) => m.custo_unitario === null ? "—" : moeda(m.custo_unitario), classe: "num" } : null,
+      { t: "Onde", v: (m) => m.ferramentas ? `${m.ferramentas.nome} (${m.ferramentas.codigo})` : ctx.nomeEtapa(m.etapa_id) },
       { t: "Por", v: (m) => m.usuarios?.nome_exibicao || "—" },
       { t: "Obs.", v: (m) => m.motivo || "" },
-      ctx.gestor ? { t: "", v: (m) => (m.tipo === "estorno" || m.tipo.startsWith("transferencia") || estornados.has(m.id) || !pode) ? null
-          : botao("Estornar", () => estornar(m, recarregar), "sec peq") } : null,
+      ctx.gestor && pode ? { t: "", v: (m) => (["estorno", "transferencia_saida", "transferencia_entrada", "venda", "doacao", "devolucao_compra"].includes(m.tipo) || estornados.has(m.id))
+          ? null : botao("Estornar", () => estornar(m, recarregar), "fantasma peq") } : null,
     ].filter(Boolean), movs)));
 }
 
-function pedir(ctx, tipo, opItens, recarregar) {
-  modal(tipo === "retirada" ? "Pedir retirada de material" : "Devolver sobra ao almoxarifado", (fechar) => formulario([
-    { nome: "item_id", rotulo: "Item", tipo: "select", obrigatorio: true, opcoes: [["", "Escolha…"], ...opItens] },
-    { nome: "quantidade", rotulo: "Quantidade", tipo: "number", passo: "0.001", min: 0.001, obrigatorio: true },
-    { nome: "etapa_id", rotulo: "Etapa", tipo: "select", opcoes: [["", "—"], ...ctx.opcoesEtapas()] },
-    { nome: "observacao", rotulo: "Observação", tipo: "textarea", linhas: 2 },
-  ], async (v) => {
-    await q(sb.from("retiradas").insert({ ...v, tipo, obra_id: ctx.obra.id, solicitante_id: ctx.eu.id }));
-    fechar(); aviso(ctx.gestor ? "Pedido criado. Aprove-o abaixo." : "Pedido enviado ao gestor."); recarregar();
-  }, { botao: "Enviar pedido" }));
+// ---------- retirada / devolução com unidade, aberto e acessório ----------
+function pedir(ctx, tipo, { itens, saldoDe, ferramentas, recarregar }) {
+  const disponiveis = itens.filter((i) => i.situacao !== "parado" && (tipo === "devolucao" || Number(saldoDe(i.id).quantidade) > 0));
+  if (!disponiveis.length) throw new Error(tipo === "retirada" ? "Não há material com saldo nesta obra." : "Nenhum material cadastrado.");
+  const selItem = h("select", { required: true }, [h("option", { value: "" }, "Escolha o material…"),
+    ...disponiveis.map((i) => h("option", { value: i.id }, `${i.codigo} · ${i.nome} (${num(saldoDe(i.id).quantidade, 3)} ${i.unidade})`))]);
+  const selUn = h("select");
+  const qtd = h("input", { type: "number", step: "0.001", min: "0.001", required: true, inputmode: "decimal" });
+  const etapa = h("select", null, [["", "—"], ...ctx.opcoesEtapas()].map(([v, t]) => h("option", { value: v }, t)));
+  const ferr = h("select", null, [h("option", { value: "" }, "Escolha a ferramenta…"), ...ferramentas.map((f) => h("option", { value: f.id }, `${f.codigo} · ${f.nome}`))]);
+  const aberta = h("input", { type: "checkbox" });
+  const obs = h("textarea", { rows: 2, placeholder: "Observação" });
+  const info = h("div");
+  const campoEtapa = h("div", { class: "campo" }, h("label", null, "Etapa / tarefa onde vai usar"), etapa);
+  const campoFerr = h("div", { class: "campo", hidden: true }, h("label", null, "Em qual ferramenta (acessório)"), ferr);
+  const campoAberta = h("label", { class: "check", hidden: tipo !== "devolucao" }, aberta, " É uma embalagem aberta (ex.: meio saco de cimento)");
+  const item = () => itens.find((i) => i.id === selItem.value);
+
+  const atualizar = () => {
+    const i = item();
+    limpar(selUn, (i ? unidadesDe(i) : [["un", 1]]).map(([u, f]) => h("option", { value: u, "data-f": f }, f === 1 ? u : `${u} (1 ${i.unidade} = ${num(f, 3)} ${u})`)));
+    const s = i ? saldoDe(i.id) : null;
+    campoFerr.hidden = !(i && i.tipo === "acessorio" && tipo === "retirada");
+    campoEtapa.querySelector("label").textContent = i && (i.uso_geral || i.tipo === "acessorio") ? "Etapa (opcional: material de uso geral)" : "Etapa / tarefa onde vai usar";
+    limpar(info, i && s ? h("div", { class: "aviso-compra" }, icone("almoxarifado"),
+      h("span", null, `Saldo: ${num(s.quantidade, 3)} ${i.unidade}`,
+        Number(s.aberto) > 0 && tipo === "retirada" ? h("strong", null, ` · Tem ${num(s.aberto, 3)} ${i.unidade} aberto: ele vai junto com o seu pedido.`) : null)) : null);
+    if (i && s && Number(s.aberto) > 0 && tipo === "retirada" && !qtd.value) qtd.value = Number(s.aberto);
+  };
+  selItem.addEventListener("change", atualizar);
+
+  modal(tipo === "retirada" ? "Pedir retirada de material" : "Devolver sobra ao almoxarifado", (fechar) => {
+    const btn = h("button", { type: "submit", class: "ouro" }, "Enviar pedido");
+    return h("form", { class: "form", onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        const i = item(); if (!i) throw new Error("Escolha o material.");
+        const fator = Number(selUn.selectedOptions[0]?.dataset.f || 1);
+        const informado = Number(String(qtd.value).replace(",", "."));
+        const principal = Math.round((informado / fator) * 1000) / 1000;
+        if (!(principal > 0)) throw new Error("Informe a quantidade.");
+        const s = saldoDe(i.id);
+        if (tipo === "retirada" && Number(s.aberto) > 0 && principal < Number(s.aberto))
+          throw new Error(`Tem ${num(s.aberto, 3)} ${i.unidade} aberto: pegue pelo menos essa quantidade (o aberto vai junto).`);
+        btn.disabled = true;
+        await q(sb.from("retiradas").insert({ obra_id: ctx.obra.id, item_id: i.id, tipo, quantidade: principal,
+          unidade_informada: selUn.value, quantidade_informada: informado, etapa_id: etapa.value || null,
+          ferramenta_id: ferr.value || null, aberta: tipo === "devolucao" && aberta.checked, observacao: obs.value || null, solicitante_id: ctx.eu.id }));
+        fechar(); aviso(ctx.gestor ? "Pedido criado. Aprove-o na lista." : "Pedido enviado ao gestor."); recarregar();
+      } catch (err) { aviso(err.message, "erro"); btn.disabled = false; }
+    } },
+      h("div", { class: "campo largo" }, h("label", null, "Material (nome ou código)"), selItem), info,
+      h("div", { class: "campo" }, h("label", null, "Quantidade"), qtd),
+      h("div", { class: "campo" }, h("label", null, "Unidade"), selUn),
+      campoEtapa, campoFerr, campoAberta,
+      h("div", { class: "campo largo" }, h("label", null, "Observação"), obs),
+      h("div", { class: "acoes" }, btn));
+  }, { largo: true });
+  atualizar();
 }
 
 function recusarRetirada(r, recarregar) {
   modal("Recusar pedido", (fechar) => formulario([{ nome: "obs", rotulo: "Motivo", tipo: "textarea" }], async (v) => {
-    await rpc("decidir_retirada", { p_id: r.id, p_aprovar: false, p_obs: v.obs });
-    fechar(); recarregar();
+    await rpc("decidir_retirada", { p_id: r.id, p_aprovar: false, p_obs: v.obs }); fechar(); recarregar();
   }, { botao: "Recusar" }));
 }
 
-function movimentar(ctx, opItens, recarregar) {
+const opItens = (itens) => itens.map((i) => [i.id, `${i.codigo} · ${i.nome} (${i.unidade})`]);
+
+function movimentar(ctx, itens, recarregar) {
   modal("Movimentar estoque", (fechar) => formulario([
     { nome: "tipo", rotulo: "Tipo", tipo: "select", obrigatorio: true, opcoes: [
-      ["entrada_avulsa", "Entrada avulsa (doação, sobra)"], ["saida_uso", "Saída para uso"],
+      ["entrada_avulsa", "Entrada avulsa (doação recebida, sobra de outra obra)"], ["saida_uso", "Saída para uso"],
       ["perda", "Perda ou avaria"], ["ajuste_mais", "Ajuste +"], ["ajuste_menos", "Ajuste −"]] },
-    { nome: "item_id", rotulo: "Item", tipo: "select", obrigatorio: true, opcoes: [["", "Escolha…"], ...opItens] },
+    { nome: "item_id", rotulo: "Material", tipo: "select", obrigatorio: true, opcoes: [["", "Escolha…"], ...opItens(itens)] },
     { nome: "quantidade", rotulo: "Quantidade", tipo: "number", passo: "0.001", min: 0.001, obrigatorio: true },
     { nome: "custo", rotulo: "Custo unitário (entrada)", tipo: "number", passo: "0.01", min: 0 },
     { nome: "etapa_id", rotulo: "Etapa", tipo: "select", opcoes: [["", "—"], ...ctx.opcoesEtapas()] },
@@ -118,11 +197,11 @@ function movimentar(ctx, opItens, recarregar) {
   }, { botao: "Registrar" }));
 }
 
-async function transferir(ctx, opItens, recarregar) {
+async function transferir(ctx, itens, recarregar) {
   const obras = await q(sb.from("obras").select("id, nome").eq("gestor_id", ctx.eu.id).neq("id", ctx.obra.id).neq("status", "finalizada"));
   if (!obras.length) throw new Error("Você não tem outra obra ativa para transferir.");
   modal("Transferir para outra obra", (fechar) => formulario([
-    { nome: "item", rotulo: "Item", tipo: "select", obrigatorio: true, opcoes: [["", "Escolha…"], ...opItens] },
+    { nome: "item", rotulo: "Material", tipo: "select", obrigatorio: true, opcoes: [["", "Escolha…"], ...opItens(itens)] },
     { nome: "destino", rotulo: "Obra de destino", tipo: "select", obrigatorio: true, opcoes: obras.map((o) => [o.id, o.nome]) },
     { nome: "quantidade", rotulo: "Quantidade", tipo: "number", passo: "0.001", min: 0.001, obrigatorio: true },
     { nome: "motivo", rotulo: "Observação" },
@@ -132,41 +211,93 @@ async function transferir(ctx, opItens, recarregar) {
   }, { botao: "Transferir" }));
 }
 
-function inventario(ctx, saldos, recarregar) {
-  if (!saldos.length) throw new Error("Não há itens com saldo nesta obra.");
+function inventario(ctx, itens, saldoDe, recarregar) {
+  const com = itens.filter((i) => Number(saldoDe(i.id).quantidade) !== 0);
+  if (!com.length) throw new Error("Não há materiais com saldo nesta obra.");
   modal("Inventário físico", (fechar) => [
     h("p", { class: "dica" }, "Digite o que foi contado. As diferenças viram ajustes no estoque."),
-    formulario(saldos.map((s) => ({
-      nome: s.item_id, rotulo: `${s.itens.nome} (sistema: ${num(s.quantidade, 3)} ${s.itens.unidade})`,
-      tipo: "number", passo: "0.001", min: 0, valor: s.quantidade,
-    })), async (v) => {
+    formulario(com.map((i) => ({ nome: i.id, rotulo: `${i.codigo} · ${i.nome} (sistema: ${num(saldoDe(i.id).quantidade, 3)} ${i.unidade})`,
+      tipo: "number", passo: "0.001", min: 0, valor: saldoDe(i.id).quantidade })), async (v) => {
       const contagens = Object.entries(v).filter(([, c]) => c !== null).map(([item_id, contado]) => ({ item_id, contado }));
       const n = await rpc("ajustar_inventario", { p_obra: ctx.obra.id, p_contagens: contagens });
-      fechar(); aviso(n ? `${n} ajuste(s) lançado(s).` : "Tudo confere, nenhum ajuste."); recarregar();
+      fechar(); aviso(n ? `${n} ajuste(s) lançado(s).` : "Tudo confere."); recarregar();
     }, { botao: "Lançar inventário" }),
   ], { largo: true });
 }
 
-function editarItem(i, recarregar) {
-  modal(i ? "Editar item" : "Novo item", (fechar) => formulario([
-    { nome: "nome", rotulo: "Nome", obrigatorio: true, valor: i?.nome, placeholder: "Cimento CP-II 50kg" },
-    { nome: "tipo", rotulo: "Tipo", tipo: "select", valor: i?.tipo || "consumivel", opcoes: TIPOS_ITEM },
-    { nome: "unidade", rotulo: "Unidade", obrigatorio: true, valor: i?.unidade || "un", dica: "saco, m, m³, kg, rolo, un…" },
-    { nome: "estoque_minimo", rotulo: "Estoque mínimo", tipo: "number", passo: "0.001", min: 0, valor: i?.estoque_minimo ?? 0 },
+function sobra(ctx, itens, saldoDe, recarregar) {
+  const com = itens.filter((i) => Number(saldoDe(i.id).quantidade) > 0);
+  if (!com.length) throw new Error("Não há sobra em estoque.");
+  modal("Vender ou doar sobra de material", (fechar) => formulario([
+    { nome: "tipo", rotulo: "O que fazer", tipo: "select", opcoes: [["venda", "Vender (entra como receita)"], ["doacao", "Doar"]] },
+    { nome: "item", rotulo: "Material", tipo: "select", obrigatorio: true, opcoes: com.map((i) => [i.id, `${i.codigo} · ${i.nome} (sobra ${num(saldoDe(i.id).quantidade, 3)} ${i.unidade})`]) },
+    { nome: "quantidade", rotulo: "Quantidade", tipo: "number", passo: "0.001", min: 0.001, obrigatorio: true },
+    { nome: "valor", rotulo: "Valor recebido (R$) — só venda", tipo: "number", passo: "0.01", min: 0 },
+    { nome: "destino", rotulo: "Para quem" },
   ], async (v) => {
-    v.estoque_minimo = v.estoque_minimo || 0;
-    if (i) await q(sb.from("itens").update(v).eq("id", i.id));
-    else await q(sb.from("itens").insert(v));
-    fechar(); aviso("Item salvo."); recarregar();
-  }));
+    await rpc("baixar_sobra", { p_obra: ctx.obra.id, p_item: v.item, p_quantidade: v.quantidade, p_tipo: v.tipo, p_valor: v.valor, p_destino: v.destino });
+    fechar(); aviso(v.tipo === "venda" ? "Venda registrada como receita." : "Doação registrada."); recarregar();
+  }, { botao: "Confirmar" }));
+}
+
+function verLotes(i, lotes) {
+  modal(`Lotes de ${i.nome}`, [
+    h("p", { class: "dica" }, "Cada compra fica com o próprio valor, mesmo sendo o mesmo material. A saída usa primeiro o lote mais antigo."),
+    tabela([
+      { t: "Entrada", v: (l) => data(l.criado_em) },
+      { t: "Fornecedor", v: (l) => l.fornecedores?.nome || "—" },
+      { t: "Custo un.", v: (l) => moeda(l.custo_unitario), classe: "num" },
+      { t: "Restante", v: (l) => `${num(l.quantidade_restante, 3)} de ${num(l.quantidade_inicial, 3)} ${i.unidade}`, classe: "num" },
+      { t: "Valor", v: (l) => moeda(l.quantidade_restante * l.custo_unitario), classe: "num" },
+    ], lotes),
+  ], { largo: true });
+}
+
+function editarItem(i, recarregar) {
+  const usos = (i?.unidades_uso || []).map((u) => ({ ...u }));
+  const linhasUso = h("div", { class: "linhas-req" });
+  const addUso = (u = { unidade: "", fator: "" }) => {
+    const un = h("input", { placeholder: "kg, m, litro…", value: u.unidade });
+    const fa = h("input", { type: "number", step: "0.001", min: "0.001", placeholder: "quantos cabem", value: u.fator, inputmode: "decimal" });
+    const linha = h("div", { class: "linha-req", style: { gridTemplateColumns: "1fr 1fr auto" } }, un, fa, h("button", { type: "button", class: "sec peq", onclick: () => linha.remove() }, "×"));
+    linha._ler = () => ({ unidade: un.value.trim(), fator: Number(fa.value) });
+    linhasUso.append(linha);
+  };
+  usos.forEach(addUso);
+
+  modal(i ? `Editar ${i.codigo}` : "Novo material", (fechar) => {
+    const form = formulario([
+      { nome: "nome", rotulo: "Nome", obrigatorio: true, valor: i?.nome, placeholder: "Cimento CP-II 50kg" },
+      { nome: "codigo", rotulo: "Código", valor: i?.codigo, placeholder: "Gerado sozinho (MAT-00001)", dica: "Deixe em branco para gerar." },
+      { nome: "tipo", rotulo: "Tipo", tipo: "select", valor: i?.tipo || "consumivel", opcoes: TIPOS_ITEM },
+      { nome: "categoria", rotulo: "Categoria", tipo: "select", valor: i?.categoria || "", opcoes: [["", "—"], ...CATEGORIAS_MATERIAL.map((c) => [c, c])] },
+      { nome: "unidade", rotulo: "Unidade de compra / estoque", obrigatorio: true, valor: i?.unidade || "un", dica: "saco, m³, rolo, caixa, un…" },
+      { nome: "estoque_minimo", rotulo: "Estoque mínimo", tipo: "number", passo: "0.001", min: 0, valor: i?.estoque_minimo ?? 0 },
+      { nome: "uso_geral", rotulo: "Uso", tipo: "select", valor: i?.uso_geral ? "1" : "0",
+        opcoes: [["0", "Precisa informar a etapa ao retirar"], ["1", "Uso geral (pregos, parafusos…) — sem etapa"]] },
+      { nome: "situacao", rotulo: "Situação", tipo: "select", valor: i?.situacao || "ativo", opcoes: [["ativo", "Ativo"], ["parado", "Material parado (não aparece nos pedidos)"]] },
+    ], async (v) => {
+      v.estoque_minimo = v.estoque_minimo || 0;
+      v.uso_geral = v.uso_geral === "1";
+      v.codigo = v.codigo || null;
+      v.categoria = v.categoria || null;
+      v.unidades_uso = [...linhasUso.children].map((l) => l._ler()).filter((u) => u.unidade && u.fator > 0);
+      if (i) await q(sb.from("itens").update(v).eq("id", i.id));
+      else await q(sb.from("itens").insert(v));
+      fechar(); aviso("Material salvo."); recarregar();
+    });
+    form.insertBefore(h("fieldset", null, h("legend", null, "Outras unidades de uso"),
+      h("p", { class: "dica", style: { marginTop: 0 } }, "Compra em uma unidade e usa em outra. Ex.: 1 saco = 50 kg → unidade “kg”, quantos cabem “50”."),
+      linhasUso, h("button", { type: "button", class: "sec peq", onclick: () => addUso() }, "+ Unidade de uso")), form.lastChild);
+    return form;
+  }, { largo: true });
 }
 
 function estornar(m, recarregar) {
   modal("Estornar movimentação", (fechar) => [
     h("p", null, `${NOME_MOV[m.tipo]} de ${num(m.quantidade, 3)} ${m.itens.unidade} de ${m.itens.nome}. O estorno lança o movimento contrário; nada é apagado.`),
     formulario([{ nome: "motivo", rotulo: "Motivo", obrigatorio: true }], async (v) => {
-      await rpc("estornar_movimentacao", { p_id: m.id, p_motivo: v.motivo });
-      fechar(); aviso("Estornado."); recarregar();
+      await rpc("estornar_movimentacao", { p_id: m.id, p_motivo: v.motivo }); fechar(); aviso("Estornado."); recarregar();
     }, { botao: "Estornar" }),
   ]);
 }

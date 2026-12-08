@@ -14,6 +14,7 @@ const MODULOS = {
   ferramentas:  { t: "Ferramentas",       i: "ferramentas",  m: () => import("./modulos/ferramentas.js") },
   diario:       { t: "Diário e fotos",    i: "diario",       m: () => import("./modulos/diario.js") },
   financeiro:   { t: "Financeiro",        i: "financeiro",   m: () => import("./modulos/financeiro.js") },
+  fornecedores: { t: "Fornecedores",      i: "caminhao",     m: () => import("./modulos/fornecedores.js"), gestor: true },
   auditoria:    { t: "Auditoria",         i: "auditoria",    m: () => import("./modulos/auditoria.js"),    gestor: true },
   ajustes:      { t: "Dados da obra",     i: "ajustes",      m: () => import("./modulos/ajustes.js"),      gestor: true },
 };
@@ -69,7 +70,9 @@ export async function telaObra(app, obraId, aba) {
   const ctx = {
     obra, perms, etapas, raizes, codigo, capaUrl, eu: estado.eu,
     gestor: perms.gestor,
+    financeiro: !!perms.financeiro,
     membrosAtivos: membros.filter((m) => m.status === "ativo"),
+    profissionais: membros.filter((m) => m.status === "ativo" && (m.papel || "profissional") === "profissional"),
     membros,
     pode: (modulo) => !!perms.editar?.[modulo],
     nomeEtapa: (id) => { const e = etapas.find((x) => x.id === id); return e ? `${codigo(e)} ${e.nome}` : "—"; },

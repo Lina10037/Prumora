@@ -21,9 +21,9 @@ function ajuste(base, novo, unidade = "") {
 export async function render(ctx, el) {
   const obra = ctx.obra.id;
   const [reqs, itens, fornecedores, recebimentos] = await Promise.all([
-    q(sb.from("requisicoes").select("*, solicitante:usuarios!requisicoes_solicitante_id_fkey(nome_exibicao), comprador:usuarios!requisicoes_comprador_id_fkey(nome_exibicao), fornecedores(nome), requisicao_itens(*, itens(nome, unidade)), cotacoes(*, fornecedores(nome))")
+    q(sb.from("requisicoes").select("*, solicitante:usuarios!requisicoes_solicitante_id_fkey(nome_exibicao), comprador:usuarios!requisicoes_comprador_id_fkey(nome_exibicao), fornecedores(nome), requisicao_itens(*, itens(nome, unidade, codigo)), cotacoes(*, fornecedores(nome), cotacao_itens(*))")
       .eq("obra_id", obra).order("criado_em", { ascending: false })),
-    q(sb.from("itens").select("id, nome, unidade").eq("ativo", true).neq("tipo", "ferramenta").order("nome")),
+    q(sb.from("itens").select("id, nome, unidade, codigo, situacao").eq("ativo", true).neq("tipo", "ferramenta").order("nome")),
     ctx.gestor ? q(sb.from("fornecedores").select("*").order("nome")) : Promise.resolve([]),
     q(sb.from("recebimentos").select("*, usuarios(nome_exibicao)").eq("obra_id", obra)),
   ]);
@@ -36,7 +36,7 @@ export async function render(ctx, el) {
     requisicoes: { t: "Requisições", f: (r) => ["solicitado", "cotando"].includes(r.status) },
     aprovadas: { t: "Aprovadas", f: (r) => r.status === "aprovado" && r.modalidade === "fornecedor" },
     entregas: { t: ctx.gestor ? "Entregas previstas" : "Para receber", f: paraReceber },
-    historico: { t: "Recebidas e canceladas", f: (r) => ["entregue", "cancelado"].includes(r.status) },
+    historico: { t: "Recebidas e encerradas", f: (r) => ["entregue", "devolvido", "cancelado"].includes(r.status) },
   };
   if (!ctx.gestor) delete grupos.aprovadas;
   if (!segmento || !grupos[segmento]) segmento = reqs.some(grupos.entregas.f) ? "entregas" : "requisicoes";
@@ -50,7 +50,7 @@ export async function render(ctx, el) {
         h("small", null, "Todo material entra no sistema com requisição aprovada e foto da nota fiscal.")),
       h("div", { class: "acoes-linha" },
         ctx.pode("compras") ? h("button", { class: "ouro", onclick: () => novaRequisicao(ctx, itens, recarregar) }, icone("mais"), "Nova requisição") : null,
-        ctx.gestor ? botao("Fornecedores", () => gerirFornecedores(fornecedores, recarregar), "sec") : null)),
+        ctx.gestor ? h("a", { href: `#/obra/${ctx.obra.id}/fornecedores`, class: "botao-link" }, "Fornecedores e preços") : null)),
     !ctx.gestor ? h("div", { class: "aviso-compra" }, icone("nota"),
       h("span", null, "Precisa comprar na loja com dinheiro da obra? Abra uma requisição. Quando o gestor aprovar para você, ela aparece em ",
         h("strong", null, "Para receber"), ". Depois da compra, tire foto da nota fiscal e confirme as quantidades.")) : null,
@@ -79,6 +79,7 @@ function cartaoReq(ctx, r, { itens, fornecedores, rec, notas, recarregar }) {
   const podeReceber = ctx.pode("compras") && (r.status === "comprado" ||
     (r.status === "aprovado" && r.modalidade === "profissional" && (ctx.gestor || r.comprador_id === ctx.eu.id)));
   const total = r.requisicao_itens.reduce((s, l) => s + (l.valor_unitario || 0) * (l.quantidade_recebida ?? l.quantidade_aprovada ?? l.quantidade), 0);
+  const fin = ctx.gestor || ctx.financeiro;
 
   return h("article", { class: "req" },
     h("div", { class: "req-topo" },
@@ -89,19 +90,20 @@ function cartaoReq(ctx, r, { itens, fornecedores, rec, notas, recarregar }) {
     fluxo(r.status),
     r.modalidade ? h("div", { class: "aviso-compra" }, icone(r.modalidade === "profissional" ? "compras" : "caminhao"),
       h("span", null, r.modalidade === "profissional"
-        ? [h("strong", null, `${r.comprador?.nome_exibicao || "Profissional"} autorizado a comprar na loja`), r.valor_aprovado ? ` · limite ${moeda(r.valor_aprovado)}` : ""]
-        : [h("strong", null, `Fornecedor: ${r.fornecedores?.nome || "a definir"}`), r.valor_aprovado ? ` · ${moeda(r.valor_aprovado)}` : ""],
+        ? [h("strong", null, `${r.comprador?.nome_exibicao || "Profissional"} autorizado a comprar na loja`), r.valor_aprovado && (fin || r.comprador_id === ctx.eu.id) ? ` · limite ${moeda(r.valor_aprovado)}` : ""]
+        : [h("strong", null, `Fornecedor: ${r.fornecedores?.nome || "a definir"}`), r.valor_aprovado && fin ? ` · ${moeda(r.valor_aprovado)}` : ""],
         r.previsao_entrega ? ` · entrega prevista ${data(r.previsao_entrega)}` : "")) : null,
+    r.status === "devolvido" ? h("div", { class: "aviso-compra" }, icone("alerta"), h("span", null, h("strong", null, "Compra devolvida ao fornecedor: "), r.devolucao_motivo || "")) : null,
     tabela([
-      { t: "Item", v: (l) => l.itens ? l.itens.nome : [l.descricao, " ", selo("sem vínculo", "amarelo")] },
-      { t: "Solicitado", v: (l) => `${num(l.quantidade, 3)} ${l.itens?.unidade || ""}`, classe: "num" },
+      { t: "Item", v: (l) => l.itens ? [h("code", null, l.itens.codigo), ` ${l.itens.nome}`] : [l.descricao, " ", selo(r.status === "entregue" ? "novo no almoxarifado" : "sem vínculo", "amarelo")] },
+      { t: "Solicitado", v: (l) => `${num(l.quantidade, 3)} ${l.itens?.unidade || l.unidade || ""}`, classe: "num" },
       { t: "Aprovado", v: (l) => l.quantidade_aprovada === null ? "—"
           : h("span", { class: "qtd-linha" }, `${num(l.quantidade_aprovada, 3)}`, ajuste(l.quantidade, l.quantidade_aprovada, l.itens?.unidade)), classe: "num" },
       { t: "Recebido", v: (l) => l.quantidade_recebida === null ? "—"
           : h("span", { class: "qtd-linha" }, `${num(l.quantidade_recebida, 3)}`, ajuste(l.quantidade_aprovada ?? l.quantidade, l.quantidade_recebida, l.itens?.unidade)), classe: "num" },
-      { t: "Valor unit.", v: (l) => l.valor_unitario === null ? "—" : moeda(l.valor_unitario), classe: "num" },
-    ], r.requisicao_itens, { rodape: total ? ["Total", "", "", "", h("strong", null, moeda(total))] : null }),
-    r.cotacoes.length ? h("div", null, h("h3", null, "Orçamentos"), tabela([
+      fin ? { t: "Valor unit.", v: (l) => l.valor_unitario === null ? "—" : moeda(l.valor_unitario), classe: "num" } : null,
+    ].filter(Boolean), r.requisicao_itens, { rodape: total && fin ? ["Total", "", "", "", h("strong", null, moeda(total))] : null }),
+    r.cotacoes.length && fin ? h("div", null, h("h3", null, "Orçamentos"), tabela([
       { t: "Fornecedor", v: (c) => c.fornecedores?.nome },
       { t: "Total", v: (c) => moeda(c.valor_total), classe: "num" },
       { t: "Prazo", v: (c) => c.prazo_dias ? `${c.prazo_dias} dias` : "—" },
@@ -114,7 +116,11 @@ function cartaoReq(ctx, r, { itens, fornecedores, rec, notas, recarregar }) {
         rec.observacao ? ` · ${rec.observacao}` : "")) : null,
     h("div", { class: "acoes esquerda" },
       g && ["solicitado", "cotando"].includes(r.status) ? botao("Aprovar orçamento", () => aprovar(ctx, r, itens, fornecedores, recarregar), "verde") : null,
-      g && ["solicitado", "cotando"].includes(r.status) ? botao("+ Orçamento de fornecedor", () => novaCotacao(r, fornecedores, recarregar), "sec") : null,
+      g && ["solicitado", "cotando"].includes(r.status) ? botao("Comparar fornecedores", () => comparar(ctx, r, itens, fornecedores, recarregar), "sec") : null,
+      g && ["solicitado", "cotando"].includes(r.status) ? botao("+ Orçamento", () => novaCotacao(r, fornecedores, recarregar), "sec") : null,
+      (g && ["solicitado", "cotando"].includes(r.status)) || (r.status === "solicitado" && r.solicitante_id === ctx.eu.id)
+        ? botao("Editar", () => editarRequisicao(ctx, r, itens, recarregar), "sec") : null,
+      g && r.status === "entregue" ? botao("Devolver compra", () => devolverCompra(ctx, r, recarregar), "sec") : null,
       g && r.status === "aprovado" && r.modalidade === "fornecedor" ? botao("Registrar compra", () => registrarCompra(r, fornecedores, recarregar)) : null,
       podeReceber ? botao(r.modalidade === "profissional" && r.status === "aprovado" ? "Registrar compra e nota fiscal" : "Receber material",
         () => receber(ctx, r, recarregar), "ouro") : null,
@@ -122,17 +128,22 @@ function cartaoReq(ctx, r, { itens, fornecedores, rec, notas, recarregar }) {
         ? botao("Cancelar", async () => {
             if (!(await confirmar("Cancelar esta requisição?", { perigo: true, ok: "Cancelar requisição" }))) return;
             await rpc("mudar_status_requisicao", { p_id: r.id, p_status: "cancelado" }); recarregar();
-          }, "sec") : null));
+          }, "sec") : null,
+      g && !["entregue", "devolvido"].includes(r.status) ? botao("Apagar", async () => {
+        if (!(await confirmar("Apagar esta requisição de vez?", { perigo: true, ok: "Apagar" }))) return;
+        await q(sb.from("requisicoes").delete().eq("id", r.id)); aviso("Requisição apagada."); recarregar();
+      }, "fantasma") : null));
 }
 
 // ---------- nova requisição ----------
 function novaRequisicao(ctx, itens, recarregar) {
-  const opItens = [["", "Item não cadastrado (descrever)"], ...itens.map((i) => [i.id, `${i.nome} (${i.unidade})`])];
+  const opItens = [["", "Material novo (descrever)"], ...itens.filter((i) => i.situacao !== "parado").map((i) => [i.id, `${i.codigo} · ${i.nome} (${i.unidade})`])];
   const linhas = h("div", { class: "linhas-req" });
   const addLinha = () => {
     const linha = h("div", { class: "linha-req" },
       h("select", { name: "item" }, opItens.map(([v, t]) => h("option", { value: v }, t))),
-      h("input", { name: "descricao", placeholder: "Descrição (se não cadastrado)" }),
+      h("input", { name: "descricao", placeholder: "Descrição (se for novo)" }),
+      h("input", { name: "unidade", placeholder: "Unid. (saco, m³…)" }),
       h("input", { name: "qtd", type: "number", step: "0.001", min: "0.001", placeholder: "Qtd.", inputmode: "decimal" }),
       h("button", { type: "button", class: "sec peq", onclick: () => linha.remove(), "aria-label": "Remover linha" }, "×"));
     linhas.append(linha);
@@ -148,6 +159,7 @@ function novaRequisicao(ctx, itens, recarregar) {
       const itensReq = [...linhas.children].map((l) => ({
         item_id: l.querySelector("[name=item]").value || null,
         descricao: l.querySelector("[name=descricao]").value.trim() || null,
+        unidade: l.querySelector("[name=unidade]").value.trim() || null,
         quantidade: Number(l.querySelector("[name=qtd]").value.replace(",", ".")),
       })).filter((x) => x.quantidade > 0 && (x.item_id || x.descricao));
       if (!itensReq.length) throw new Error("Adicione pelo menos um item com quantidade.");
@@ -162,12 +174,12 @@ function novaRequisicao(ctx, itens, recarregar) {
 }
 
 // ---------- aprovação do orçamento ----------
-function aprovar(ctx, r, itens, fornecedores, recarregar) {
+function aprovar(ctx, r, itens, fornecedores, recarregar, pre = {}) {
   const linhas = r.requisicao_itens.map((l) => {
-    const sel = h("select", { required: true }, [["", "Vincular ao catálogo…"], ...itens.map((i) => [i.id, `${i.nome} (${i.unidade})`])]
+    const sel = h("select", null, [["", l.item_id ? "Vincular ao catálogo…" : "Criar no almoxarifado ao receber"], ...itens.map((i) => [i.id, `${i.codigo} · ${i.nome} (${i.unidade})`])]
       .map(([v, t]) => h("option", { value: v, selected: v === (l.item_id || "") }, t)));
     const qa = h("input", { type: "number", step: "0.001", min: "0.001", value: l.quantidade_aprovada ?? l.quantidade, inputmode: "decimal", required: true });
-    const vu = h("input", { type: "number", step: "0.0001", min: "0", value: l.valor_unitario ?? "", placeholder: "R$ unit.", inputmode: "decimal" });
+    const vu = h("input", { type: "number", step: "0.0001", min: "0", value: pre.precos?.[l.id] ?? l.valor_unitario ?? "", placeholder: "R$ unit.", inputmode: "decimal" });
     const dif = h("span");
     const atualizar = () => { limpar(dif, ajuste(l.quantidade, qa.value === "" ? null : Number(qa.value), l.itens?.unidade)); calcTotal(); };
     qa.addEventListener("input", atualizar); vu.addEventListener("input", () => calcTotal());
@@ -180,7 +192,7 @@ function aprovar(ctx, r, itens, fornecedores, recarregar) {
     .map(([v, t]) => h("option", { value: v }, t)));
   const comprador = h("select", null, [["", "Escolha…"], ...ctx.membrosAtivos.map((m) => [m.usuario_id, `${m.usuarios.nome_exibicao} (${m.funcao})`])]
     .map(([v, t]) => h("option", { value: v, selected: v === r.solicitante_id }, t)));
-  const fornecedor = h("select", null, [["", "—"], ...fornecedores.map((f) => [f.id, f.nome])].map(([v, t]) => h("option", { value: v }, t)));
+  const fornecedor = h("select", null, [["", "—"], ...fornecedores.filter((f) => f.ativo !== false).map((f) => [f.id, f.nome])].map(([v, t]) => h("option", { value: v, selected: v === (pre.fornecedor_id || "") }, t)));
   const cotacao = h("select", null, [["", "Nenhum (usar valores acima)"], ...r.cotacoes.map((c) => [c.id, `${c.fornecedores?.nome} · ${moeda(c.valor_total)}`])]
     .map(([v, t]) => h("option", { value: v }, t)));
   const previsao = h("input", { type: "date" });
@@ -207,6 +219,7 @@ function aprovar(ctx, r, itens, fornecedores, recarregar) {
       } catch (e) { aviso(e.message, "erro"); } finally { btn.disabled = false; }
     } },
       h("p", { class: "dica" }, "Ajuste as quantidades se for comprar diferente do pedido: a diferença aparece em verde para todos."),
+      pre.ultimo ? h("div", { class: "aviso-compra" }, icone("caminhao"), h("span", null, "Última compra destes materiais: ", h("strong", null, pre.ultimo.nome), ` em ${data(pre.ultimo.data)}.`)) : null,
       h("div", { class: "tabela-rolagem" }, h("table", { class: "responsiva" },
         h("thead", null, h("tr", null, ["Pedido", "Item do almoxarifado", "Qtd. aprovada", "Valor unit.", ""].map((t) => h("th", null, t)))),
         h("tbody", null, linhas.map((x) => h("tr", null,
@@ -301,29 +314,145 @@ function receber(ctx, r, recarregar) {
   }, { largo: true });
 }
 
+// ---------- orçamento de fornecedor com preço por material ----------
 function novaCotacao(r, fornecedores, recarregar) {
-  if (!fornecedores.length) throw new Error("Cadastre um fornecedor primeiro (botão Fornecedores).");
-  modal("Orçamento de fornecedor", (fechar) => formulario([
-    { nome: "fornecedor_id", rotulo: "Fornecedor", tipo: "select", obrigatorio: true, opcoes: fornecedores.map((f) => [f.id, f.nome]) },
-    { nome: "valor_total", rotulo: "Valor total (R$)", tipo: "number", passo: "0.01", min: 0, obrigatorio: true },
-    { nome: "prazo_dias", rotulo: "Prazo de entrega (dias)", tipo: "number", min: 0 },
-    { nome: "observacao", rotulo: "Observação" },
-  ], async (v) => {
-    await q(sb.from("cotacoes").insert({ ...v, requisicao_id: r.id }));
-    if (r.status === "solicitado") await rpc("mudar_status_requisicao", { p_id: r.id, p_status: "cotando" });
-    fechar(); recarregar();
-  }));
+  const ativos = fornecedores.filter((f) => f.ativo !== false);
+  if (!ativos.length) throw new Error("Cadastre um fornecedor primeiro (aba Fornecedores).");
+  const forn = h("select", { required: true }, ativos.map((f) => h("option", { value: f.id }, f.nome)));
+  const frete = h("input", { type: "number", step: "0.01", min: "0", value: "", placeholder: "Frete (R$)", inputmode: "decimal" });
+  const prazo = h("input", { type: "number", min: "0", placeholder: "dias" });
+  const total = h("strong", null, "R$ 0,00");
+  const linhas = r.requisicao_itens.map((l) => {
+    const vu = h("input", { type: "number", step: "0.0001", min: "0", placeholder: "R$ por unidade", inputmode: "decimal" });
+    vu.addEventListener("input", calc);
+    return { l, vu };
+  });
+  function calc() {
+    total.textContent = moeda(linhas.reduce((t, x) => t + Number(x.vu.value || 0) * (x.l.quantidade_aprovada ?? x.l.quantidade), 0) + Number(frete.value || 0));
+  }
+  const sugerirFrete = () => { const f = ativos.find((x) => x.id === forn.value); if (f && frete.value === "") frete.placeholder = f.frete_tipo === "gratis" ? "grátis" : f.frete_tipo === "valor" ? String(f.frete_valor) : `${f.frete_valor}% do pedido`; };
+  forn.addEventListener("change", sugerirFrete); frete.addEventListener("input", calc);
+  modal("Orçamento de fornecedor", (fechar) => {
+    const btn = h("button", { type: "submit", class: "ouro" }, "Salvar orçamento");
+    const f = h("form", { class: "pilha", onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        const preenchidos = linhas.filter((x) => x.vu.value !== "");
+        if (!preenchidos.length) throw new Error("Informe o preço de pelo menos um material.");
+        btn.disabled = true;
+        const c = await q(sb.from("cotacoes").insert({ requisicao_id: r.id, fornecedor_id: forn.value, valor_total: 0, frete: Number(frete.value || 0), prazo_dias: prazo.value || null }).select("id").single());
+        await q(sb.from("cotacao_itens").insert(preenchidos.map((x) => ({ cotacao_id: c.id, requisicao_item_id: x.l.id, valor_unitario: Number(x.vu.value) }))));
+        if (r.status === "solicitado") await rpc("mudar_status_requisicao", { p_id: r.id, p_status: "cotando" });
+        fechar(); aviso("Orçamento salvo. Os preços do fornecedor foram atualizados."); recarregar();
+      } catch (err) { aviso(err.message, "erro"); btn.disabled = false; }
+    } },
+      h("div", { class: "form" },
+        h("div", { class: "campo" }, h("label", null, "Fornecedor"), forn),
+        h("div", { class: "campo" }, h("label", null, "Frete (R$)"), frete),
+        h("div", { class: "campo" }, h("label", null, "Prazo de entrega"), prazo)),
+      h("div", { class: "tabela-rolagem" }, h("table", { class: "responsiva" },
+        h("thead", null, h("tr", null, ["Material", "Quantidade", "Preço por unidade"].map((t) => h("th", null, t)))),
+        h("tbody", null, linhas.map((x) => h("tr", null,
+          h("td", { "data-t": "Material" }, h("span", { class: "celula" }, x.l.itens?.nome || x.l.descricao)),
+          h("td", { "data-t": "Quantidade" }, h("span", { class: "celula" }, `${num(x.l.quantidade_aprovada ?? x.l.quantidade, 3)} ${x.l.itens?.unidade || x.l.unidade || ""}`)),
+          h("td", { "data-t": "Preço un." }, x.vu)))))),
+      h("div", { class: "linha" }, h("span", null, "Total com frete"), total),
+      h("div", { class: "acoes" }, btn));
+    sugerirFrete();
+    return f;
+  }, { largo: true });
 }
 
-function gerirFornecedores(fornecedores, recarregar) {
-  modal("Fornecedores", (fechar) => [
-    tabela([{ t: "Nome", v: (f) => f.nome }, { t: "Contato", v: (f) => f.contato || "" }, { t: "CNPJ/CPF", v: (f) => f.documento || "" }],
-      fornecedores, { vazio: "Nenhum fornecedor." }),
-    h("h3", null, "Novo fornecedor"),
-    formulario([
-      { nome: "nome", rotulo: "Nome", obrigatorio: true },
-      { nome: "contato", rotulo: "Telefone / contato" },
-      { nome: "documento", rotulo: "CNPJ ou CPF" },
-    ], async (v) => { await q(sb.from("fornecedores").insert(v)); fechar(); aviso("Fornecedor cadastrado."); recarregar(); }, { botao: "Adicionar" }),
+// ---------- comparação de preços + recomendação ----------
+async function comparar(ctx, r, itens, fornecedores, recarregar) {
+  const res = await rpc("comparar_fornecedores", { p_req: r.id });
+  const lista = res.fornecedores || [];
+  const melhor = lista.find((f) => f.itens_cotados === f.itens_total);
+  const cot = r.cotacoes.map((c) => ({ c, tot: Number(c.valor_total) })).sort((a, b) => a.tot - b.tot);
+  modal("Comparar fornecedores", (fechar) => [
+    res.ultimo_fornecedor ? h("div", { class: "aviso-compra" }, icone("caminhao"),
+      h("span", null, "Você comprou estes materiais por último em ", h("strong", null, res.ultimo_fornecedor.nome), ` (${data(res.ultimo_fornecedor.data)}).`)) : null,
+    lista.length ? tabela([
+      { t: "Fornecedor", v: (f) => [h("strong", null, f.nome), melhor && f.fornecedor_id === melhor.fornecedor_id ? [" ", selo("Recomendado", "verde")] : null] },
+      { t: "Materiais com preço", v: (f) => `${f.itens_cotados} de ${f.itens_total}` },
+      { t: "Materiais", v: (f) => moeda(f.subtotal), classe: "num" },
+      { t: "Frete", v: (f) => Number(f.frete) ? moeda(f.frete) : "grátis", classe: "num" },
+      { t: "Total", v: (f) => h("strong", null, moeda(f.total)), classe: "num" },
+      { t: "Preço de", v: (f) => data(f.atualizado) },
+      { t: "", v: (f) => botao("Usar este", () => {
+          fechar();
+          const precos = Object.fromEntries((f.precos || []).map((p) => [p.linha, p.valor_unitario]));
+          aprovar(ctx, r, itens, fornecedores, recarregar, { fornecedor_id: f.fornecedor_id, precos, ultimo: res.ultimo_fornecedor });
+        }, "verde peq") },
+    ], lista) : h("p", { class: "dica" }, "Ainda não há preços desses materiais. Registre um orçamento ou cadastre preços na aba Fornecedores."),
+    h("p", { class: "dica" }, "O total já inclui o frete de cada fornecedor (grátis, taxa fixa ou percentual). Se o preço mudou ao ligar para o fornecedor, registre um novo orçamento: o sistema atualiza e recalcula."),
+    cot.length ? [h("h3", null, "Orçamentos desta requisição"), tabela([
+      { t: "Fornecedor", v: (x) => x.c.fornecedores?.nome }, { t: "Total", v: (x) => moeda(x.tot), classe: "num" },
+      { t: "Frete", v: (x) => moeda(x.c.frete || 0), classe: "num" }, { t: "Prazo", v: (x) => x.c.prazo_dias ? `${x.c.prazo_dias} dias` : "—" },
+    ], cot)] : null,
+    h("div", { class: "acoes" }, botao("+ Novo orçamento", () => { fechar(); novaCotacao(r, fornecedores, recarregar); }, "sec")),
   ], { largo: true });
+}
+
+// ---------- editar requisição ----------
+function editarRequisicao(ctx, r, itens, recarregar) {
+  const linhas = r.requisicao_itens.map((l) => ({ l, qtd: h("input", { type: "number", step: "0.001", min: "0", value: l.quantidade, inputmode: "decimal" }), apagar: false }));
+  const novas = h("div", { class: "linhas-req" });
+  const addNova = () => {
+    const linha = h("div", { class: "linha-req" },
+      h("select", { name: "item" }, [["", "Material novo (descrever)"], ...itens.map((i) => [i.id, `${i.codigo} · ${i.nome}`])].map(([v, t]) => h("option", { value: v }, t))),
+      h("input", { name: "descricao", placeholder: "Descrição" }), h("input", { name: "qtd", type: "number", step: "0.001", min: "0.001", placeholder: "Qtd." }),
+      h("button", { type: "button", class: "sec peq", onclick: () => linha.remove() }, "×"));
+    novas.append(linha);
+  };
+  modal("Editar requisição", (fechar) => {
+    const form = formulario([
+      { nome: "etapa_id", rotulo: "Etapa / subetapa", tipo: "select", valor: r.etapa_id, opcoes: [["", "—"], ...ctx.opcoesEtapas()] },
+      { nome: "urgencia", rotulo: "Urgência", tipo: "select", valor: r.urgencia, opcoes: Object.entries(URG) },
+      { nome: "observacao", rotulo: "Observação", tipo: "textarea", linhas: 2, valor: r.observacao },
+    ], async (v) => {
+      v.etapa_id = v.etapa_id || null;
+      await q(sb.from("requisicoes").update(v).eq("id", r.id));
+      for (const x of linhas) {
+        const nq = Number(x.qtd.value);
+        if (!nq) await q(sb.from("requisicao_itens").delete().eq("id", x.l.id));
+        else if (nq !== Number(x.l.quantidade)) await q(sb.from("requisicao_itens").update({ quantidade: nq }).eq("id", x.l.id));
+      }
+      const add = [...novas.children].map((l) => ({ requisicao_id: r.id, item_id: l.querySelector("[name=item]").value || null,
+        descricao: l.querySelector("[name=descricao]").value.trim() || null, quantidade: Number(l.querySelector("[name=qtd]").value) }))
+        .filter((x) => x.quantidade > 0 && (x.item_id || x.descricao));
+      if (add.length) await q(sb.from("requisicao_itens").insert(add));
+      fechar(); aviso("Requisição atualizada."); recarregar();
+    });
+    form.insertBefore(h("fieldset", null, h("legend", null, "Materiais (0 = remover)"),
+      linhas.map((x) => h("div", { class: "linha" }, h("span", null, x.l.itens?.nome || x.l.descricao), x.qtd)),
+      novas, h("button", { type: "button", class: "sec peq", onclick: addNova }, "+ Material")), form.lastChild);
+    return form;
+  }, { largo: true });
+}
+
+// ---------- devolução de compra ----------
+function devolverCompra(ctx, r, recarregar) {
+  const linhas = r.requisicao_itens.filter((l) => Number(l.quantidade_recebida) > 0)
+    .map((l) => ({ l, q: h("input", { type: "number", step: "0.001", min: "0", max: l.quantidade_recebida, value: l.quantidade_recebida, inputmode: "decimal" }) }));
+  const acao = h("select", null, h("option", { value: "refazer" }, "Corrigir: gerar nova requisição igual (comprar de novo do mesmo ou de outro)"),
+    h("option", { value: "cancelar" }, "Cancelar: desisti / pedi estorno, não quero mais"));
+  const motivo = h("textarea", { rows: 2, placeholder: "Ex.: veio cimento errado, saco rasgado…", required: true });
+  modal("Devolver compra ao fornecedor", (fechar) => {
+    const btn = h("button", { type: "submit", class: "perigo" }, "Confirmar devolução");
+    return h("form", { class: "pilha", onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        btn.disabled = true;
+        const nova = await rpc("devolver_compra", { p_id: r.id, p_itens: linhas.map((x) => ({ id: x.l.id, quantidade: Number(x.q.value || 0) })), p_motivo: motivo.value, p_acao: acao.value });
+        fechar(); aviso(nova ? "Devolvido. Uma nova requisição igual foi criada em Requisições." : "Compra cancelada e material baixado do estoque.");
+        segmento = nova ? "requisicoes" : "historico"; recarregar();
+      } catch (err) { aviso(err.message, "erro"); btn.disabled = false; }
+    } },
+      h("p", { class: "dica" }, "O material devolvido sai do estoque e o custo é estornado do financeiro."),
+      linhas.map((x) => h("div", { class: "linha" }, h("span", null, `${x.l.itens?.nome} (recebido ${num(x.l.quantidade_recebida, 3)})`), x.q)),
+      h("div", { class: "campo" }, h("label", null, "O que fazer"), acao),
+      h("div", { class: "campo" }, h("label", null, "Motivo"), motivo),
+      h("div", { class: "acoes" }, btn));
+  }, { largo: true });
 }
