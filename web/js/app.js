@@ -36,7 +36,7 @@ export async function rotear() {
       topo.hidden = true;
       esconderLateral();
       if (rota !== "entrar") { location.hash = "#/entrar"; return; }
-      return telaEntrar(app);
+      return await telaEntrar(app);
     }
     if (estado.sessao.user.user_metadata?.trocar_senha && rota !== "trocar-senha") {
       location.hash = "#/trocar-senha"; return;
@@ -51,16 +51,25 @@ export async function rotear() {
     }
     switch (rota) {
       case "entrar": location.hash = "#/inicio"; return;
-      case "trocar-senha": return telaTrocarSenha(app);
-      case "conta": return telaConta(app);
-      case "notificacoes": return telaNotificacoes(app);
-      case "obra": return telaObra(app, args[0], args[1] || "painel");
-      default: return telaInicio(app);
+      case "trocar-senha": return await telaTrocarSenha(app);
+      case "conta": return await telaConta(app);
+      case "notificacoes": return await telaNotificacoes(app);
+      case "obra": return await telaObra(app, args[0], args[1] || "painel");
+      default: return await telaInicio(app);
     }
   } catch (e) {
     erro(e);
-    limpar(app, h("section", { class: "cartao" }, h("h2", null, "Algo deu errado"), h("p", null, e.message),
-      h("a", { href: "#/inicio" }, "Voltar ao início")));
+    const desatualizado = /desatualizado/.test(e.message);
+    limpar(app, h("section", { class: "cartao" },
+      h("h2", null, desatualizado ? "Falta atualizar o banco no Supabase" : "Algo deu errado"),
+      h("p", null, e.message),
+      desatualizado ? h("ol", null,
+        h("li", null, "Abra ", h("a", { href: "https://raw.githubusercontent.com/Lina10037/Prumora/main/supabase/ATUALIZAR_V2.sql", target: "_blank", rel: "noopener" }, "este arquivo"), " e copie todo o texto."),
+        h("li", null, "No Supabase: SQL Editor → New query → cole → Run."),
+        h("li", null, "Volte aqui e toque em Tentar de novo.")) : null,
+      h("div", { class: "acoes esquerda" },
+        h("button", { type: "button", onclick: () => rotear() }, "Tentar de novo"),
+        h("a", { href: "#/inicio", style: { alignSelf: "center" } }, "Voltar ao início"))));
   }
 }
 
@@ -109,6 +118,10 @@ sb.auth.onAuthStateChange(async (evento, sessao) => {
 });
 
 window.addEventListener("hashchange", rotear);
+
+// Celular com "Site para computador" ligado: o navegador finge tela larga, então forçamos o layout de celular
+const ehCelular = () => matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 600;
+if (ehCelular()) document.documentElement.classList.add("celular");
 
 // Instalação como app (PWA) no navegador; dentro do APK não é necessário
 if ("serviceWorker" in navigator && !ehAppAndroid() && location.protocol === "https:") {

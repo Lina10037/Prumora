@@ -348,3 +348,14 @@ li.nova button.notif span::before { content: "● "; color: var(--ouro); }
 html.nativo { -webkit-tap-highlight-color: transparent; }
 main:has(> .entrada-fundo) { max-width: none; padding: 0; }
 .evolucao.baixo > span { color: var(--texto); text-shadow: none; }
+
+/* Celular com "Site para computador" ligado: mantém o layout de celular */
+html.celular { font-size: 15.5px; }
+html.celular #lateral { display: none !important; }
+html.celular #topo { background: var(--noite); color: #fff; border-bottom: 0; padding: .55rem 1rem; }
+html.celular #topo .marca { display: flex; }
+html.celular #topo-titulo { color: #dbe5f1; }
+html.celular .topo-acoes a { color: #fff; }
+html.celular .so-celular { display: block !important; }
+html.celular nav.abas-obra.so-celular { display: flex !important; }
+html.celular main { padding: 1.1rem 1rem 5rem; }

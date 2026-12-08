@@ -20,6 +20,8 @@ export function mensagemErro(e) {
   if (/invalid.*email|email.*invalid/i.test(m)) return "O Supabase recusou o login interno. Avise o suporte do Prumora.";
   if (/duplicate key.*usuario/i.test(m)) return "Este nome de usuário já está em uso.";
   if (/Password should be at least/i.test(m)) return "A senha precisa ter pelo menos 8 caracteres.";
+  if (/column .* does not exist|Could not find the .* column|Could not find the function|function .* does not exist|relationship between/i.test(m))
+    return "O banco do Prumora no Supabase está desatualizado (falta rodar o ATUALIZAR_V2.sql).";
   if (/coerce the result to a single JSON object/i.test(m)) return "Sua conta existe, mas está sem perfil no banco. Rode supabase/CORRIGIR_LOGIN.sql no Supabase.";
   if (/row-level security/i.test(m)) return "Você não tem permissão para isso.";
   if (/rate limit/i.test(m)) return "Muitas tentativas. Aguarde alguns minutos.";
