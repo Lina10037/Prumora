@@ -43,6 +43,7 @@ export async function render(ctx, el) {
   const lista = reqs.filter(grupos[segmento].f)
     .sort((a, b) => segmento === "entregas" ? String(a.previsao_entrega || "9").localeCompare(String(b.previsao_entrega || "9")) : 0);
 
+  if (ctx.pode("compras")) ctx.fab({ texto: "Requisição", icone: "mais", fn: () => novaRequisicao(ctx, itens, recarregar) });
   limpar(el,
     h("div", { class: "titulo-linha" },
       h("div", null, h("h2", { style: { margin: 0 } }, "Compras e recebimento de material"),

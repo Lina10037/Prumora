@@ -1,4 +1,5 @@
 // Pequena biblioteca de interface (sem framework)
+import { icone } from "./icones.js";
 
 export function h(tag, attrs, ...filhos) {
   const el = document.createElement(tag);
@@ -100,6 +101,11 @@ function campo(c) {
       pattern: c.padrao, minlength: c.minimo,
     });
   }
+  if (c.tipo === "password") {
+    const olho = h("button", { type: "button", class: "ver-senha", "aria-label": "Mostrar senha",
+      onclick: () => { ctrl.type = ctrl.type === "password" ? "text" : "password"; olho.classList.toggle("ativo"); } }, icone("olho", { tam: 20 }));
+    ctrl = h("div", { class: "senha" }, ctrl, olho);
+  }
   return h("div", { class: "campo" + (c.tipo === "checks" ? " largo" : "") },
     h("label", { for: id }, c.rotulo, c.obrigatorio ? h("span", { class: "obr" }, " *") : null),
     ctrl, c.dica ? h("small", null, c.dica) : null);
@@ -154,7 +160,9 @@ export const kpi = (rotulo, valor, sub, cor = "") =>
 
 export const iniciais = (nome) => (nome || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join("").toUpperCase();
 
-export const carregando = () => h("p", { class: "carregando" }, "Carregando…");
+export const carregando = () => h("div", { class: "esqueleto", "aria-label": "Carregando", role: "status" },
+  h("div", { class: "esq-linha largo" }), h("div", { class: "esq-grade" }, [1, 2, 3, 4].map(() => h("div", { class: "esq-bloco" }))),
+  h("div", { class: "esq-bloco alto" }), h("div", { class: "esq-linha" }), h("div", { class: "esq-linha curto" }));
 
 export const botao = (texto, aoClicar, classe = "") => h("button", {
   class: classe, type: "button",

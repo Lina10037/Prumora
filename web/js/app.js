@@ -1,7 +1,7 @@
 import { sb, q } from "./sb.js";
 import { h, limpar, erro, aviso, iniciais } from "./ui.js";
 import { icone } from "./icones.js";
-import { lateralGeral, esconderLateral, definirTitulo } from "./layout.js";
+import { lateralGeral, esconderLateral, definirTitulo, barraGeral, esconderBarra, definirFab } from "./layout.js";
 import { telaEntrar, telaTrocarSenha } from "./telas/entrar.js";
 import { telaInicio } from "./telas/inicio.js";
 import { telaConta } from "./telas/conta.js";
@@ -30,11 +30,13 @@ export async function rotear() {
   const partes = (location.hash.replace(/^#\/?/, "") || "inicio").split("/");
   const [rota, ...args] = partes;
   if (rota !== "obra") sairDaObra();
-  document.querySelectorAll(".modal-fundo").forEach((m) => m.remove());
+  document.querySelectorAll(".modal-fundo, .folha-fundo").forEach((m) => m.remove());
+  definirFab(null);
   try {
     if (!estado.sessao) {
       topo.hidden = true;
       esconderLateral();
+      esconderBarra();
       if (rota !== "entrar") { location.hash = "#/entrar"; return; }
       return await telaEntrar(app);
     }
@@ -46,6 +48,7 @@ export async function rotear() {
     window.scrollTo(0, 0);
     if (rota !== "obra") {
       lateralGeral(rota === "entrar" ? "inicio" : rota, estado.naoLidas);
+      barraGeral(["conta", "notificacoes"].includes(rota) ? rota : "inicio", estado.naoLidas);
       definirTitulo({ conta: "Minha conta", notificacoes: "Notificações", "trocar-senha": "Nova senha" }[rota] ||
         (estado.eu?.perfil === "gestor" ? "Minhas obras" : "Minhas obras e convites"));
     }
@@ -82,6 +85,11 @@ export async function atualizarContador() {
   const el = document.getElementById("contador-sino");
   el.hidden = estado.naoLidas === 0;
   el.textContent = estado.naoLidas > 99 ? "99+" : String(estado.naoLidas);
+  const bi = document.querySelector('#barra-inferior a[href="#/notificacoes"] .bi-ico');
+  if (bi) {
+    bi.querySelector(".bi-badge")?.remove();
+    if (estado.naoLidas) bi.append(h("span", { class: "bi-badge" }, estado.naoLidas > 99 ? "99+" : String(estado.naoLidas)));
+  }
   const badge = document.querySelector('#lateral a[href="#/notificacoes"] .badge');
   if (badge) badge.textContent = estado.naoLidas || "";
 }

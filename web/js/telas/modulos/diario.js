@@ -27,6 +27,7 @@ export async function render(ctx, el, filtroEtapa = "") {
       recarregar();
     }, "sec peq") : null);
 
+  if (pode) ctx.fab({ texto: "Registro do dia", icone: "diario", fn: () => novoRegistro(ctx, recarregar) });
   limpar(el,
     pode ? h("div", { class: "barra-acoes" },
       botao("+ Registro do dia", () => novoRegistro(ctx, recarregar)),

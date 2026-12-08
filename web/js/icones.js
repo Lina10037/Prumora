@@ -29,6 +29,8 @@ const P = {
   relogio: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2",
   alerta: "M12 3l9 17H3zM12 10v4M12 17v.5",
   menu: "M4 7h16M4 12h16M4 17h16",
+  busca: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4.2-4.2",
+  olho: "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
 };
 
 export function icone(nome, { tam = 20, classe = "" } = {}) {

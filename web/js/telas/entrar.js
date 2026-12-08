@@ -1,5 +1,6 @@
 import { sb, rpc, funcao, emailDoUsuario, USUARIO_VALIDO, mensagemErro } from "../sb.js";
 import { h, limpar, formulario, aviso, modal } from "../ui.js";
+import { icone } from "../icones.js";
 import { aposLogin, irPara } from "../app.js";
 
 export function telaEntrar(app) {
@@ -16,10 +17,17 @@ export function telaEntrar(app) {
   };
   for (const [k, t] of abas) nav.append(h("button", { type: "button", "data-k": k, onclick: () => mostrar(k) }, t));
 
-  limpar(app, h("div", { class: "entrada-fundo" }, h("div", { class: "entrada" },
-    h("div", { class: "logo-grande" }, h("img", { src: "icones/icone-192.png", alt: "" }), "Prumora"),
-    h("p", { class: "slogan" }, "Gestão de obra: etapas, equipe, compras e custos em tempo real."),
-    h("section", { class: "cartao" }, nav, corpo))));
+  const recurso = (ico, t, d) => h("li", null, h("span", { class: "rec-ico" }, icone(ico, { tam: 20 })), h("div", null, h("strong", null, t), h("small", null, d)));
+  limpar(app, h("div", { class: "entrada-fundo" }, h("div", { class: "entrada-dupla" },
+    h("div", { class: "entrada-marca" },
+      h("div", { class: "logo-grande" }, h("img", { src: "icones/icone-192.png", alt: "" }), "Prumora"),
+      h("p", { class: "slogan" }, "A obra no prumo, em tempo real."),
+      h("ul", { class: "recursos" },
+        recurso("cronograma", "Etapas e subetapas", "Responsáveis, tarefas e andamento automático"),
+        recurso("nota", "Compras com nota fiscal", "Material só entra no estoque com a foto da nota"),
+        recurso("financeiro", "Orçado x realizado", "Custos por categoria, por etapa e por m²"),
+        recurso("raio", "Energia das ferramentas", "Tomadas inteligentes e custo da luz da obra"))),
+    h("section", { class: "cartao entrada-cartao" }, nav, corpo))));
   mostrar("entrar");
 }
 

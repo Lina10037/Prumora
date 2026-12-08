@@ -61,6 +61,7 @@ export async function render(ctx, el) {
     listaTarefas(s.id),
     g ? h("button", { class: "fantasma", onclick: () => editarTarefa(ctx, s.id, null, recarregar) }, icone("mais", { tam: 16 }), "Tarefa") : null);
 
+  if (g) ctx.fab({ texto: "Etapa", icone: "mais", fn: () => editarEtapa(ctx, { obra_id: ctx.obra.id }, etapas, tarefas, recarregar) });
   limpar(el,
     h("div", { class: "titulo-linha" },
       h("div", null, h("h2", { style: { margin: 0 } }, "Etapas, subetapas e tarefas"),

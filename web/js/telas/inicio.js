@@ -2,6 +2,7 @@ import { sb, q, rpc, moeda, data, urlsAssinadas } from "../sb.js";
 import { h, limpar, formulario, aviso, secao, modal, barra, selo, carregando, botao, kpi } from "../ui.js";
 import { icone } from "../icones.js";
 import { estado, irPara } from "../app.js";
+import { definirFab } from "../layout.js";
 
 export const STATUS_OBRA = { planejamento: ["Planejamento", "amarelo"], em_andamento: ["Em andamento", "azul"], finalizada: ["Finalizada", "cinza"] };
 
@@ -35,7 +36,29 @@ async function inicioGestor(app) {
       ? secao(null, h("div", { class: "vazio" },
           icone("obras", { tam: 40 }), h("p", null, "Você ainda não cadastrou nenhuma obra."),
           h("button", { class: "ouro", onclick: novaObra }, icone("mais"), "Cadastrar a primeira obra")))
-      : h("div", { class: "grade" }, obras.map((o) => cartaoObra(o, capas[o.foto_capa]))));
+      : listaFiltravel(obras, capas));
+  definirFab({ texto: "Nova obra", icone: "mais", fn: novaObra });
+}
+
+let filtroStatus = "ativas", filtroTexto = "";
+function listaFiltravel(obras, capas) {
+  const grade = h("div", { class: "grade" });
+  const desenhar = () => {
+    const t = filtroTexto.trim().toLowerCase();
+    const lista = obras.filter((o) =>
+      (filtroStatus === "todas" || (filtroStatus === "ativas" ? o.status !== "finalizada" : o.status === filtroStatus)) &&
+      (!t || [o.nome, o.endereco, o.cidade, o.proprietario].filter(Boolean).join(" ").toLowerCase().includes(t)));
+    limpar(grade, lista.length ? lista.map((o) => cartaoObra(o, capas[o.foto_capa]))
+      : h("p", { class: "vazio", style: { gridColumn: "1 / -1" } }, "Nenhuma obra com esse filtro."));
+  };
+  const chips = h("div", { class: "chips" }, [["ativas", "Ativas"], ["em_andamento", "Em andamento"], ["planejamento", "Planejamento"], ["finalizada", "Finalizadas"], ["todas", "Todas"]]
+    .map(([k, t]) => h("button", { type: "button", class: "chip" + (k === filtroStatus ? " ativa" : ""),
+      onclick: (e) => { filtroStatus = k; chips.querySelectorAll(".chip").forEach((c) => c.classList.toggle("ativa", c === e.currentTarget)); desenhar(); } }, t)));
+  const busca = h("label", { class: "busca" }, icone("busca", { tam: 18 }),
+    h("input", { type: "search", placeholder: "Buscar obra, endereço ou cliente", value: filtroTexto,
+      oninput: (e) => { filtroTexto = e.target.value; desenhar(); } }));
+  desenhar();
+  return [h("div", { class: "filtros" }, busca, chips), grade];
 }
 
 function cartaoObra(o, capaUrl, extra) {

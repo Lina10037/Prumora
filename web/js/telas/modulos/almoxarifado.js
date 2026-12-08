@@ -24,6 +24,7 @@ export async function render(ctx, el) {
   const pode = ctx.pode("almoxarifado");
   const opItens = itens.map((i) => [i.id, `${i.nome} (${i.unidade})`]);
 
+  if (pode) ctx.fab({ texto: "Pedir retirada", icone: "almoxarifado", fn: () => pedir(ctx, "retirada", opItens, recarregar) });
   limpar(el,
     pode ? h("div", { class: "barra-acoes" },
       botao("Pedir retirada", () => pedir(ctx, "retirada", opItens, recarregar)),

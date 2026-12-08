@@ -359,3 +359,129 @@ html.celular .topo-acoes a { color: #fff; }
 html.celular .so-celular { display: block !important; }
 html.celular nav.abas-obra.so-celular { display: flex !important; }
 html.celular main { padding: 1.1rem 1rem 5rem; }
+
+/* =====================================================================
+   v3 — navegação de celular, ação flutuante, filtros, entrada, esqueleto
+   ===================================================================== */
+
+/* barra inferior (celular) */
+#barra-inferior { position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; display: flex; background: #fff;
+  border-top: 1px solid var(--borda); padding-bottom: env(safe-area-inset-bottom); box-shadow: 0 -4px 18px rgba(16, 32, 56, .06); }
+#barra-inferior a, #barra-inferior button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .15rem;
+  min-height: 60px; padding: .35rem 0 .45rem; background: none; color: var(--suave); text-decoration: none; font-size: .72rem; font-weight: 600; border-radius: 0; }
+#barra-inferior .ativa { color: var(--noite); }
+#barra-inferior .bi-ico { position: relative; display: grid; place-items: center; width: 52px; height: 30px; border-radius: 99px; transition: background .2s; }
+#barra-inferior .ativa .bi-ico { background: var(--ouro-claro); color: var(--noite); }
+.bi-badge { position: absolute; top: -3px; right: 6px; background: var(--vermelho); color: #fff; font-size: .64rem; font-weight: 800; border-radius: 99px; padding: 0 .3rem; line-height: 1rem; min-width: 1rem; }
+body:has(#barra-inferior:not([hidden])) main { padding-bottom: calc(6.5rem + env(safe-area-inset-bottom)); }
+
+/* folha "Mais" */
+.folha-fundo { position: fixed; inset: 0; z-index: 40; background: rgba(12, 24, 40, .45); display: flex; align-items: flex-end; animation: aparecer .15s; }
+.folha { width: 100%; background: #fff; border-radius: 18px 18px 0 0; padding: .5rem 1rem calc(1rem + env(safe-area-inset-bottom)); animation: subir .2s ease-out; }
+.folha-alca { width: 42px; height: 5px; border-radius: 99px; background: var(--borda); margin: 0 auto .9rem; }
+.folha-grade { display: grid; grid-template-columns: repeat(3, 1fr); gap: .6rem; }
+.folha-grade a { display: flex; flex-direction: column; align-items: center; gap: .4rem; padding: .8rem .3rem; border-radius: 12px; text-decoration: none;
+  color: var(--texto); font-size: .82rem; font-weight: 600; text-align: center; background: #f6f8fb; }
+.folha-grade a.ativa { background: var(--ouro-claro); }
+.fg-ico { width: 44px; height: 44px; border-radius: 12px; background: var(--noite); color: var(--ouro); display: grid; place-items: center; }
+.folha-sair { display: flex; align-items: center; justify-content: center; gap: .4rem; margin-top: .9rem; padding: .7rem; color: var(--azul); text-decoration: none; font-weight: 600; }
+@keyframes subir { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes aparecer { from { opacity: 0; } to { opacity: 1; } }
+
+/* botão de ação flutuante */
+#fab { position: fixed; right: 1rem; bottom: calc(74px + env(safe-area-inset-bottom)); z-index: 26; border-radius: 99px; min-height: 52px;
+  padding: .7rem 1.15rem .7rem .95rem; background: var(--ouro); color: var(--noite); box-shadow: 0 8px 22px rgba(16, 32, 56, .28); font-weight: 800; }
+#fab:hover { background: #e9a72a; }
+
+/* topo com voltar (celular) */
+#topo-voltar { color: #fff; display: flex; align-items: center; margin-right: -.3rem; }
+#topo .marca.com-voltar span { display: none; }
+
+/* título do módulo */
+.titulo-modulo { display: flex; align-items: center; gap: .7rem; margin-bottom: 1rem; }
+.titulo-modulo .tm-ico { width: 44px; height: 44px; border-radius: 12px; background: var(--noite); color: var(--ouro); display: grid; place-items: center; flex: none; }
+.titulo-modulo h1 { margin: 0; font-size: 1.3rem; }
+.titulo-modulo small { display: block; font-weight: 600; }
+.titulo-modulo > div { flex: 1; min-width: 0; }
+
+/* computador: esconde peças de celular */
+@media (min-width: 960px) {
+  html:not(.celular) #barra-inferior, html:not(.celular) #fab, html:not(.celular) #topo-voltar { display: none !important; }
+  html:not(.celular) main { padding-bottom: 3rem !important; }
+}
+html.celular #lateral { display: none !important; }
+
+/* filtros da lista de obras */
+.filtros { display: flex; flex-wrap: wrap; gap: .7rem; align-items: center; margin-bottom: 1rem; }
+.busca { flex: 1 1 260px; display: flex; align-items: center; gap: .5rem; background: #fff; border: 1px solid #cfd7e2; border-radius: 10px; padding: 0 .7rem; color: var(--suave); }
+.busca:focus-within { outline: 3px solid rgba(47, 111, 191, .2); border-color: var(--azul); }
+.busca input { border: 0; outline: 0 !important; padding-left: 0; background: transparent; }
+.chips { display: flex; gap: .4rem; overflow-x: auto; scrollbar-width: none; }
+.chips::-webkit-scrollbar { display: none; }
+.chip { min-height: 36px; padding: .35rem .85rem; border-radius: 99px; background: #fff; color: var(--noite); border: 1px solid var(--borda); font-weight: 600; font-size: .86rem; white-space: nowrap; }
+.chip:hover { background: #f1f4f8; }
+.chip.ativa { background: var(--noite); color: #fff; border-color: var(--noite); }
+
+/* entrada: painel de recursos no computador */
+.entrada-dupla { max-width: 1040px; margin: 0 auto; display: grid; gap: 1.5rem; align-items: center; }
+.entrada-marca .recursos { display: none; }
+.entrada-cartao { max-width: 460px; width: 100%; margin: 0 auto; padding: 1.3rem; }
+.entrada-cartao form button[type=submit] { width: 100%; }
+.recursos { list-style: none; padding: 0; margin: 1.6rem 0 0; display: grid; gap: .9rem; }
+.recursos li { display: flex; gap: .8rem; align-items: flex-start; color: #fff; }
+.recursos strong { display: block; }
+.recursos small { color: #b7c7da; }
+.rec-ico { width: 40px; height: 40px; border-radius: 10px; background: rgba(242, 179, 61, .16); color: var(--ouro); display: grid; place-items: center; flex: none; }
+@media (min-width: 900px) {
+  .entrada-fundo { display: flex; align-items: center; }
+  .entrada-dupla { grid-template-columns: 1.1fr 1fr; width: 100%; }
+  .entrada-marca { padding: 0 1rem; }
+  .entrada-marca .logo-grande { justify-content: flex-start; font-size: 2.6rem; }
+  .entrada-marca .slogan { text-align: left; font-size: 1.15rem; }
+  .entrada-marca .recursos { display: grid; }
+}
+
+/* senha com botão mostrar */
+.senha { position: relative; }
+.senha input { padding-right: 3rem; }
+.ver-senha { position: absolute; right: .25rem; top: 50%; transform: translateY(-50%); background: none; color: var(--suave); min-height: 38px; padding: 0 .55rem; }
+.ver-senha:hover { background: none; color: var(--noite); }
+.ver-senha.ativo { color: var(--azul); }
+
+/* esqueleto de carregamento */
+.esqueleto { display: grid; gap: .9rem; padding: .2rem 0; }
+.esq-linha, .esq-bloco { border-radius: 10px; background: linear-gradient(90deg, #e9edf3 25%, #f4f6f9 37%, #e9edf3 63%); background-size: 400% 100%; animation: brilho 1.3s ease infinite; }
+.esq-linha { height: 18px; width: 55%; } .esq-linha.largo { height: 26px; width: 40%; } .esq-linha.curto { width: 30%; }
+.esq-grade { display: grid; grid-template-columns: repeat(2, 1fr); gap: .8rem; }
+@media (min-width: 900px) { .esq-grade { grid-template-columns: repeat(4, 1fr); } }
+.esq-bloco { height: 84px; } .esq-bloco.alto { height: 220px; }
+@keyframes brilho { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
+
+/* ajustes finos de celular */
+@media (max-width: 640px) {
+  h1 { font-size: 1.3rem; }
+  .cartao { padding: .95rem; border-radius: 14px; }
+  .kpi strong { font-size: 1.15rem; }
+  .obra-heroi .capa { min-height: 150px; }
+  .obra-heroi .info { padding: .9rem; }
+  .titulo-linha > button.ouro, .titulo-linha .acoes-linha > button.ouro { display: none; }
+  .barra-acoes > button:first-child { display: none; }
+  .segmentos { margin-left: -1rem; margin-right: -1rem; border-radius: 0; padding: .25rem 1rem; }
+  .duas.largura-7-5, .duas { gap: .8rem; }
+  .modal { max-height: 94vh; }
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* ajustes v3.1 */
+#topo .marca.com-voltar { display: none; }
+.obra-heroi.sem-capa .capa { min-height: 110px; }
+@media (min-width: 760px) { .obra-heroi.sem-capa .capa { min-height: 150px; } }
+.entrada-cartao .form { grid-template-columns: 1fr !important; }
+.abas button { flex: 1; font-size: .92rem; padding: .55rem .3rem; white-space: nowrap; }
+@media (max-width: 640px) {
+  table.responsiva tfoot tr { background: #f7f9fc; }
+  table.responsiva tfoot td::before { content: none; }
+  table.responsiva tfoot td:has(.celula:empty) { display: none; }
+  table.responsiva tfoot td:first-child { font-weight: 800; }
+}
+html.celular #topo .marca.com-voltar, #topo .marca.com-voltar { display: none !important; }

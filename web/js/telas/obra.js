@@ -3,7 +3,7 @@ import { h, limpar, carregando, selo } from "../ui.js";
 import { icone } from "../icones.js";
 import { estado } from "../app.js";
 import { STATUS_OBRA } from "./inicio.js";
-import { lateralObra, definirTitulo } from "../layout.js";
+import { lateralObra, definirTitulo, barraObra, definirFab } from "../layout.js";
 
 const MODULOS = {
   painel:       { t: "Visão geral",       i: "painel",       m: () => import("./modulos/painel.js") },
@@ -77,6 +77,7 @@ export async function telaObra(app, obraId, aba) {
     nomePessoa: (id) => id === obra.gestor_id && perms.gestor ? estado.eu.nome_exibicao
       : membros.find((m) => m.usuario_id === id)?.usuarios?.nome_exibicao || (id ? "Gestor" : null),
     recarregar: () => telaObra(app, obraId, aba),
+    fab: (acao) => definirFab(acao),
   };
 
   const abas = Object.entries(MODULOS).filter(([, d]) => !d.gestor || ctx.gestor);
@@ -91,10 +92,12 @@ export async function telaObra(app, obraId, aba) {
 
   const progresso = raizes.length ? Math.round(raizes.reduce((t, e) => t + e.percentual, 0) / raizes.length) : 0;
   lateralObra({ obra, capaUrl, abas, ativa: aba });
-  definirTitulo(`${obra.nome} · ${MODULOS[aba].t}`);
+  barraObra(obraId, abas, aba);
+  definirTitulo(matchMedia("(min-width: 960px)").matches && !document.documentElement.classList.contains("celular")
+    ? `${obra.nome} · ${MODULOS[aba].t}` : obra.nome);
 
   const heroi = aba === "painel"
-    ? h("section", { class: "obra-heroi" },
+    ? h("section", { class: "obra-heroi" + (capaUrl ? "" : " sem-capa") },
         h("div", { class: "capa", style: capaUrl ? { backgroundImage: `url("${capaUrl}")` } : null },
           capaUrl ? null : h("div", { style: { textAlign: "center" } }, icone("obras", { tam: 48 }),
             ctx.gestor ? h("div", null, h("a", { href: `#/obra/${obraId}/ajustes`, style: { color: "#c9d6e6" } }, "Adicionar foto da obra")) : null)),
@@ -108,9 +111,10 @@ export async function telaObra(app, obraId, aba) {
             !ctx.gestor && perms.funcao ? h("span", null, icone("ferramentas", { tam: 16 }), `Sua função: ${perms.funcao}`) : null),
           h("div", { class: "progresso-grande" }, h("strong", null, `${progresso}%`),
             h("div", { class: "barra" }, h("div", { style: { width: `${progresso}%` } })), h("small", null, "concluído"))))
-    : h("div", { class: "so-celular" },
-        h("a", { href: "#/inicio", class: "voltar" }, icone("voltar", { tam: 16 }), "Obras"),
-        h("div", { class: "linha", style: { marginBottom: ".6rem" } }, h("h1", { style: { margin: 0 } }, obra.nome), selo(st, cor)));
+    : h("div", { class: "titulo-modulo" },
+        h("span", { class: "tm-ico" }, icone(MODULOS[aba].i, { tam: 22 })),
+        h("div", null, h("small", null, obra.nome), h("h1", null, MODULOS[aba].t)),
+        selo(st, cor));
 
   limpar(app,
     heroi,
@@ -121,11 +125,8 @@ export async function telaObra(app, obraId, aba) {
               ? h("span", null, " Edição liberada em: ", minhas.map((l) => `${l.modulos.join(", ")} até ${dataHora(l.fim)}`).join("; "))
               : h("span", null, ctx.gestor ? " Em Dados da obra você libera edição ou reabre." : " Só o gestor pode liberar alterações.")))
       : null,
-    h("nav", { class: "abas-obra so-celular" }, abas.map(([k, d]) =>
-      h("a", { href: `#/obra/${obraId}/${k}`, class: k === aba ? "ativa" : "" }, icone(d.i, { tam: 16 }), d.t))),
     conteudo);
 
-  document.querySelector(".abas-obra .ativa")?.scrollIntoView({ inline: "center", block: "nearest" });
   const mod = await MODULOS[aba].m();
   await mod.render(ctx, conteudo);
 
