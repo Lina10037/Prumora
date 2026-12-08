@@ -1,14 +1,22 @@
 # Prumora — gestão de obra
 
-Sistema web de gestão de obra com dois perfis (**Gestor** e **Profissional**), login só com usuário e senha,
+Funciona **na web e no Android** (APK). Os dados de cada conta ficam **no servidor** (Supabase):
+o celular e o navegador guardam só o login. Trocar de aparelho não perde nada.
+
+Sistema de gestão de obra com dois perfis (**Gestor** e **Profissional**), login só com usuário e senha,
 convites para obras, trava de obra finalizada, almoxarifado, compras, ferramentas com tomadas inteligentes
 (Tuya / Smart Life / Avant Neo), diário com fotos, financeiro e auditoria.
 
-- **Site:** HTML + JavaScript puro em `web/` (sem build). Publica no GitHub Pages.
+- **Site:** HTML + JavaScript puro em `web/` (sem build). Publica no GitHub Pages e pode ser instalado como app (PWA).
+- **Android:** o mesmo site empacotado com Capacitor. O GitHub Actions gera o **Prumora.apk** sozinho.
+- **Tempo real:** quando alguém muda algo na obra, a tela de todo mundo se atualiza; convites, pedidos e
+  aprovações chegam como notificação (🔔) na hora.
 - **Servidor:** Supabase — banco PostgreSQL com regras de segurança (RLS), funções SQL e 3 Edge Functions.
 
 ```
-web/                      site (abre direto no navegador)
+web/                      site (abre direto no navegador) — também é o conteúdo do APK
+capacitor.config.json     configuração do app Android
+android-config/           chave fixa de teste para o APK atualizar sem desinstalar
 supabase/migrations/      tabelas, regras de acesso, funções e fotos
 supabase/functions/       conta (senha) · plug (liga/desliga) · energia-coletor (leituras a cada 15 min)
 supabase/agendamento_coletor.sql   agenda o coletor (rodar uma vez)
@@ -32,6 +40,7 @@ supabase/agendamento_coletor.sql   agenda o coletor (rodar uma vez)
 1. `supabase/migrations/20261208000001_prumora_schema.sql`
 2. `supabase/migrations/20261208000002_prumora_funcoes.sql`
 3. `supabase/migrations/20261208000003_prumora_storage.sql`
+4. `supabase/migrations/20261208000004_prumora_notificacoes_realtime.sql`
 
 **Opção B — pelo GitHub Actions:** crie os secrets `SUPABASE_ACCESS_TOKEN` e `SUPABASE_DB_PASSWORD`
 e rode o workflow **Publicar banco e funções** com a opção `banco`.
@@ -46,7 +55,20 @@ recuperação de senha, senha temporária nem controle das tomadas.
 
 No repositório: **Settings → Pages → Source: GitHub Actions**. Cada push em `web/` publica sozinho.
 
-### 5. Tomadas inteligentes (quando tiver)
+### 5. App Android (APK)
+
+Cada push no `main` que mexe em `web/` roda o workflow **Gerar APK Android** e publica o
+**Prumora.apk** na página **Releases** do repositório. No celular: abra Releases, baixe o Prumora.apk
+e instale (permita "instalar apps desconhecidos"). Também dá para rodar manualmente em **Actions → Gerar APK Android → Run workflow**.
+
+Sem configuração extra, o APK é assinado com a chave de teste de `android-config/` — as próximas versões
+instalam por cima da anterior. Para distribuir para outras pessoas com segurança, crie uma chave própria e
+cadastre os secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_SENHA` e `ANDROID_KEY_ALIAS`
+(trocar de chave exige desinstalar a versão de teste uma vez).
+
+**No navegador:** abra o site no Chrome do Android → menu ⋮ → **Instalar app** para ter o ícone na tela inicial.
+
+### 6. Tomadas inteligentes (quando tiver)
 
 1. Crie um projeto em [platform.tuya.com](https://platform.tuya.com) (Cloud → Development),
    data center **Western America**, e vincule a conta do app Smart Life/Avant Neo (*Devices → Link App Account*).

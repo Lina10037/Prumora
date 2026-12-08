@@ -90,6 +90,7 @@ Deno.serve(async (req) => {
   const { data: exp } = await adm.from("convites").update({ status: "expirado" })
     .eq("status", "pendente").lt("expira_em", agora.toISOString()).select("id");
   relatorio.convites_expirados = exp?.length ?? 0;
+  await adm.rpc("limpar_notificacoes");
 
   return json(relatorio);
 });

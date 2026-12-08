@@ -172,3 +172,26 @@ article.diario p { margin: .35rem 0; white-space: pre-wrap; }
 .form.bloqueado { display: none; }
 td .celula { display: inline-flex; flex-wrap: wrap; gap: .3rem; align-items: center; justify-content: flex-end; text-align: right; }
 @media (min-width: 641px) { td .celula { justify-content: flex-start; text-align: left; } }
+
+/* app instalado, notificações, offline */
+.marca img { border-radius: 6px; display: block; }
+#link-sino { position: relative; }
+#contador-sino { position: absolute; top: -6px; right: -10px; background: var(--ouro); color: var(--azul); font-size: .7rem;
+  font-weight: 800; border-radius: 99px; padding: 0 .35rem; min-width: 1.1rem; text-align: center; line-height: 1.1rem; }
+#contador-sino[hidden] { display: none; }
+#offline { position: sticky; top: 0; z-index: 20; background: var(--vermelho); color: #fff; text-align: center;
+  padding: .45rem 1rem; font-size: .9rem; font-weight: 500; }
+#offline[hidden] { display: none; }
+ul.notificacoes { list-style: none; margin: 0; padding: 0; }
+ul.notificacoes li { border-top: 1px solid var(--borda); }
+ul.notificacoes li:first-child { border-top: 0; }
+button.notif { width: 100%; background: none; color: var(--texto); text-align: left; display: flex; flex-direction: column;
+  gap: .2rem; padding: .75rem .3rem; font-weight: 400; border-radius: 0; }
+button.notif:hover { background: #f1f4f8; }
+li.nova button.notif { font-weight: 600; }
+li.nova button.notif span::before { content: "● "; color: var(--ouro); }
+.aviso.info { background: var(--azul); }
+.modulo { transition: box-shadow .4s; }
+.modulo.atualizou { box-shadow: 0 0 0 3px rgba(242, 179, 61, .55); border-radius: var(--raio); }
+html.nativo #topo { padding-top: .6rem; }
+html.nativo { -webkit-tap-highlight-color: transparent; }

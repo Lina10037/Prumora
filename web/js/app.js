@@ -1,13 +1,16 @@
 import { sb, q } from "./sb.js";
-import { h, limpar, erro } from "./ui.js";
+import { h, limpar, erro, aviso } from "./ui.js";
 import { telaEntrar, telaTrocarSenha } from "./telas/entrar.js";
 import { telaInicio } from "./telas/inicio.js";
 import { telaConta } from "./telas/conta.js";
-import { telaObra } from "./telas/obra.js";
+import { telaObra, sairDaObra } from "./telas/obra.js";
+import { telaNotificacoes } from "./telas/notificacoes.js";
+import { iniciarNativo, ehAppAndroid } from "./nativo.js";
 
-export const estado = { sessao: null, eu: null };
+export const estado = { sessao: null, eu: null, naoLidas: 0 };
 const app = document.getElementById("app");
 const topo = document.getElementById("topo");
+let canalNotif = null;
 
 async function carregarEu() {
   const { data } = await sb.auth.getSession();
@@ -15,12 +18,17 @@ async function carregarEu() {
   estado.eu = null;
   if (estado.sessao) {
     estado.eu = await q(sb.from("usuarios").select("*").eq("id", estado.sessao.user.id).single());
+    iniciarNotificacoes();
+  } else {
+    pararNotificacoes();
   }
 }
 
 export async function rotear() {
   const partes = (location.hash.replace(/^#\/?/, "") || "inicio").split("/");
   const [rota, ...args] = partes;
+  if (rota !== "obra") sairDaObra();
+  document.querySelectorAll(".modal-fundo").forEach((m) => m.remove());
   try {
     if (!estado.sessao) {
       topo.hidden = true;
@@ -37,6 +45,7 @@ export async function rotear() {
       case "entrar": location.hash = "#/inicio"; return;
       case "trocar-senha": return telaTrocarSenha(app);
       case "conta": return telaConta(app);
+      case "notificacoes": return telaNotificacoes(app);
       case "obra": return telaObra(app, args[0], args[1] || "painel");
       default: return telaInicio(app);
     }
@@ -47,13 +56,55 @@ export async function rotear() {
   }
 }
 
+// ---------- notificações em tempo real ----------
+export async function atualizarContador() {
+  if (!estado.eu) return;
+  const { count } = await sb.from("notificacoes").select("id", { count: "exact", head: true })
+    .eq("usuario_id", estado.eu.id).eq("lida", false);
+  estado.naoLidas = count || 0;
+  const el = document.getElementById("contador-sino");
+  el.hidden = estado.naoLidas === 0;
+  el.textContent = estado.naoLidas > 99 ? "99+" : String(estado.naoLidas);
+}
+
+function iniciarNotificacoes() {
+  if (canalNotif) return;
+  atualizarContador();
+  canalNotif = sb.channel("notif-" + estado.eu.id)
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "notificacoes", filter: `usuario_id=eq.${estado.eu.id}` },
+      (msg) => {
+        atualizarContador();
+        aviso(msg.new.texto, "info");
+        if (location.hash.startsWith("#/notificacoes") || location.hash === "#/inicio") rotear();
+      })
+    .subscribe();
+}
+
+function pararNotificacoes() {
+  if (canalNotif) { sb.removeChannel(canalNotif); canalNotif = null; }
+}
+
+// ---------- conexão ----------
+const faixaOffline = document.getElementById("offline");
+const mostrarConexao = () => { faixaOffline.hidden = navigator.onLine; };
+window.addEventListener("online", () => { mostrarConexao(); aviso("Conexão restabelecida."); rotear(); });
+window.addEventListener("offline", mostrarConexao);
+mostrarConexao();
+
+// ---------- autenticação ----------
 sb.auth.onAuthStateChange(async (evento, sessao) => {
   if (evento === "TOKEN_REFRESHED") { estado.sessao = sessao; return; }
-  if (evento === "SIGNED_OUT") { estado.sessao = null; estado.eu = null; irPara("#/entrar"); }
+  if (evento === "SIGNED_OUT") { estado.sessao = null; estado.eu = null; pararNotificacoes(); irPara("#/entrar"); }
   if (evento === "USER_UPDATED") estado.sessao = sessao;
 });
 
 window.addEventListener("hashchange", rotear);
+
+// Instalação como app (PWA) no navegador; dentro do APK não é necessário
+if ("serviceWorker" in navigator && !ehAppAndroid() && location.protocol === "https:") {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+iniciarNativo();
 
 (async () => {
   try { await carregarEu(); } catch (e) { erro(e); await sb.auth.signOut(); }

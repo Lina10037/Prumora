@@ -1,0 +1,95 @@
+name: Gerar APK Android (Prumora.apk)
+
+on:
+  push:
+    branches: [main]
+    paths: ["web/**", "capacitor.config.json", "package.json", "android-config/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Instalar Capacitor
+        run: npm install --no-audit --no-fund
+
+      - name: Criar projeto Android
+        run: |
+          npx cap add android
+          npx cap sync android
+
+      - name: Ícone, cor, permissão de câmera e versão
+        run: |
+          RES=android/app/src/main/res
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            cp web/icones/android-fg-$d.png $RES/mipmap-$d/ic_launcher_foreground.png
+          done
+          cp web/icones/icone-48.png  $RES/mipmap-mdpi/ic_launcher.png
+          cp web/icones/icone-72.png  $RES/mipmap-hdpi/ic_launcher.png
+          cp web/icones/icone-96.png  $RES/mipmap-xhdpi/ic_launcher.png
+          cp web/icones/icone-144.png $RES/mipmap-xxhdpi/ic_launcher.png
+          cp web/icones/icone-192.png $RES/mipmap-xxxhdpi/ic_launcher.png
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do cp $RES/mipmap-$d/ic_launcher.png $RES/mipmap-$d/ic_launcher_round.png; done
+          cat > $RES/values/ic_launcher_background.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources><color name="ic_launcher_background">#1F3A5F</color></resources>
+          EOF
+          sed -i 's|</manifest>|    <uses-permission android:name="android.permission.CAMERA" />\n</manifest>|' android/app/src/main/AndroidManifest.xml
+          VERSAO="1.0.${{ github.run_number }}"
+          sed -i "s/versionCode [0-9]*/versionCode ${{ github.run_number }}/; s/versionName \"[^\"]*\"/versionName \"$VERSAO\"/" android/app/build.gradle
+          echo "VERSAO=$VERSAO" >> $GITHUB_ENV
+
+      - name: Compilar APK
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_SENHA: ${{ secrets.ANDROID_KEYSTORE_SENHA }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          cd android
+          chmod +x gradlew
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "Assinando com a chave de produção (secrets)."
+            echo "$KEYSTORE_B64" | base64 -d > $RUNNER_TEMP/prumora.keystore
+            ./gradlew assembleRelease --no-daemon \
+              -Pandroid.injected.signing.store.file=$RUNNER_TEMP/prumora.keystore \
+              -Pandroid.injected.signing.store.password="$KEYSTORE_SENHA" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$KEYSTORE_SENHA"
+            cp app/build/outputs/apk/release/app-release.apk ../Prumora.apk
+          else
+            echo "Sem chave de produção: usando a chave fixa de teste do repositório."
+            mkdir -p ~/.android && cp ../android-config/debug.keystore ~/.android/debug.keystore
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk ../Prumora.apk
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Prumora-APK
+          path: Prumora.apk
+
+      - name: Publicar na página de Releases
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSAO }}
+          name: Prumora ${{ env.VERSAO }}
+          body: "APK do Prumora para Android. Baixe **Prumora.apk** abaixo e instale (permita instalar de fontes desconhecidas)."
+          files: Prumora.apk
+          make_latest: true

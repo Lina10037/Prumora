@@ -16,6 +16,38 @@ const MODULOS = {
   ajustes:      { t: "Ajustes",       m: () => import("./modulos/ajustes.js"),      gestor: true },
 };
 
+// ---- tempo real: quando alguém muda algo nesta obra, a tela atual se atualiza ----
+let canal = null, canalObra = null, renderAtual = null, timer = null;
+const TABELAS_AO_VIVO = ["plugs", "retiradas", "requisicoes", "emprestimos", "diario", "tarefas", "etapas", "estoque_saldos", "obra_membros"];
+
+export function sairDaObra() {
+  if (canal) { sb.removeChannel(canal); canal = null; canalObra = null; }
+  renderAtual = null;
+}
+
+function assinarObra(obraId, aoMudar) {
+  if (canalObra === obraId && canal) return;
+  if (canal) sb.removeChannel(canal);
+  canalObra = obraId;
+  canal = sb.channel("obra-" + obraId);
+  for (const t of TABELAS_AO_VIVO) {
+    canal.on("postgres_changes", { event: "*", schema: "public", table: t, filter: `obra_id=eq.${obraId}` }, aoMudar);
+  }
+  canal.on("postgres_changes", { event: "UPDATE", schema: "public", table: "obras", filter: `id=eq.${obraId}` }, () => aoMudar({ obra: true }));
+  canal.subscribe();
+}
+
+function agendarAtualizacao(motivo) {
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    // não atrapalha quem está digitando numa janela aberta
+    if (document.querySelector(".modal-fundo") || document.activeElement?.matches?.("input, textarea, select")) {
+      return agendarAtualizacao(motivo);
+    }
+    renderAtual?.(motivo);
+  }, 1200);
+}
+
 export async function telaObra(app, obraId, aba) {
   limpar(app, carregando());
   const [obra, perms, etapas, membros] = await Promise.all([
@@ -67,4 +99,15 @@ export async function telaObra(app, obraId, aba) {
   document.querySelector(".abas-obra .ativa")?.scrollIntoView({ inline: "center", block: "nearest" });
   const mod = await MODULOS[aba].m();
   await mod.render(ctx, conteudo);
+
+  renderAtual = (motivo) => {
+    if (motivo?.obra) return telaObra(app, obraId, aba);         // status da obra mudou: recarrega tudo
+    if (location.hash.startsWith(`#/obra/${obraId}/${aba}`)) {
+      const y = window.scrollY;
+      mod.render(ctx, conteudo).then(() => window.scrollTo(0, y)).catch(() => {});
+      conteudo.classList.add("atualizou");
+      setTimeout(() => conteudo.classList.remove("atualizou"), 900);
+    }
+  };
+  assinarObra(obraId, agendarAtualizacao);
 }
