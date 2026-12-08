@@ -41,6 +41,7 @@ supabase/agendamento_coletor.sql   agenda o coletor (rodar uma vez)
 2. `supabase/migrations/20261208000002_prumora_funcoes.sql`
 3. `supabase/migrations/20261208000003_prumora_storage.sql`
 4. `supabase/migrations/20261208000004_prumora_notificacoes_realtime.sql`
+5. `supabase/migrations/20261208000005_prumora_permissoes.sql`
 
 **Opção B — pelo GitHub Actions:** crie os secrets `SUPABASE_ACCESS_TOKEN` e `SUPABASE_DB_PASSWORD`
 e rode o workflow **Publicar banco e funções** com a opção `banco`.
