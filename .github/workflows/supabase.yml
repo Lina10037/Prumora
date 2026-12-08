@@ -1,0 +1,53 @@
+name: Publicar banco e funções (Supabase)
+
+# Rode manualmente pela aba Actions > "Publicar banco e funções" > Run workflow.
+# Secrets necessários no repositório (Settings > Secrets and variables > Actions):
+#   SUPABASE_ACCESS_TOKEN  -> supabase.com/dashboard/account/tokens
+#   SUPABASE_DB_PASSWORD   -> senha do banco (Project Settings > Database)
+#   TUYA_CLIENT_ID, TUYA_CLIENT_SECRET, COLETOR_CHAVE  (opcionais até ter as tomadas)
+
+on:
+  workflow_dispatch:
+    inputs:
+      etapa:
+        description: "O que publicar"
+        type: choice
+        options: [tudo, banco, funcoes]
+        default: tudo
+
+env:
+  SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+  SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+  PROJETO: capvsuxxlplootdknubj
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Vincular projeto
+        run: supabase link --project-ref "$PROJETO" --password "$SUPABASE_DB_PASSWORD"
+
+      - name: Aplicar migrações do banco
+        if: inputs.etapa != 'funcoes'
+        run: supabase db push --password "$SUPABASE_DB_PASSWORD" --include-all
+
+      - name: Definir segredos das funções
+        if: inputs.etapa != 'banco'
+        run: |
+          ARGS=""
+          [ -n "${{ secrets.TUYA_CLIENT_ID }}" ] && ARGS="$ARGS TUYA_CLIENT_ID=${{ secrets.TUYA_CLIENT_ID }}"
+          [ -n "${{ secrets.TUYA_CLIENT_SECRET }}" ] && ARGS="$ARGS TUYA_CLIENT_SECRET=${{ secrets.TUYA_CLIENT_SECRET }}"
+          [ -n "${{ secrets.COLETOR_CHAVE }}" ] && ARGS="$ARGS COLETOR_CHAVE=${{ secrets.COLETOR_CHAVE }}"
+          if [ -n "$ARGS" ]; then supabase secrets set --project-ref "$PROJETO" $ARGS; else echo "Nenhum segredo definido ainda."; fi
+
+      - name: Publicar Edge Functions
+        if: inputs.etapa != 'banco'
+        run: |
+          supabase functions deploy conta --project-ref "$PROJETO" --no-verify-jwt
+          supabase functions deploy plug --project-ref "$PROJETO" --no-verify-jwt
+          supabase functions deploy energia-coletor --project-ref "$PROJETO" --no-verify-jwt

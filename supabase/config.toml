@@ -1,0 +1,10 @@
+project_id = "capvsuxxlplootdknubj"
+
+[functions.conta]
+verify_jwt = false   # a recuperação de senha é usada sem login
+
+[functions.plug]
+verify_jwt = false   # o próprio código valida o token do usuário
+
+[functions.energia-coletor]
+verify_jwt = false   # protegida pelo cabeçalho x-coletor-chave
