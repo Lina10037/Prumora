@@ -2,6 +2,7 @@ import { sb, q, rpc, num, moeda, data, dataHora } from "../../sb.js";
 import { h, limpar, cartao, tabela, selo, modal, formulario, aviso, botao } from "../../ui.js";
 import { icone } from "../../icones.js";
 import { CATEGORIAS_MATERIAL } from "../../constantes.js";
+import { lerCodigo, botaoLer, imprimirEtiquetas } from "../../codigos.js";
 
 const TIPOS_ITEM = [["consumivel", "Material / consumível"], ["epi", "EPI"], ["acessorio", "Acessório de ferramenta (desgaste)"]];
 const NOME_MOV = {
@@ -12,6 +13,11 @@ const NOME_MOV = {
 };
 const ST_RET = { pendente: ["Pendente", "azul"], aprovada: ["Aprovada", "verde"], recusada: ["Recusada", "vermelho"], cancelada: ["Cancelada", "cinza"] };
 let filtroTexto = "", filtroTipo = "todos";
+
+const normCod = (c) => String(c || "").replace(/\s/g, "").toUpperCase();
+/** acha o material pelo código do sistema (MAT-…) ou pelo código de barras do produto */
+export const acharPorCodigo = (itens, cod) => { const c = normCod(cod); return itens.find((i) => normCod(i.codigo) === c || (i.codigos_barras || []).includes(c)); };
+const etiquetaDe = (i) => ({ codigo: i.codigo, nome: i.nome, linha2: [i.unidade, i.categoria].filter(Boolean).join(" · ") });
 
 const unidadesDe = (i) => [[i.unidade, 1], ...(i.unidades_uso || []).filter((u) => u.unidade && u.fator > 0).map((u) => [u.unidade, Number(u.fator)])];
 
@@ -40,7 +46,7 @@ export async function render(ctx, el) {
     const t = filtroTexto.trim().toLowerCase();
     const filtrados = itens.filter((i) =>
       (filtroTipo === "todos" ? i.situacao !== "parado" : filtroTipo === "parado" ? i.situacao === "parado" : i.tipo === filtroTipo && i.situacao !== "parado") &&
-      (!t || `${i.nome} ${i.codigo} ${i.categoria || ""}`.toLowerCase().includes(t)) &&
+      (!t || `${i.nome} ${i.codigo} ${i.categoria || ""} ${(i.codigos_barras || []).join(" ")}`.toLowerCase().includes(t)) &&
       (ctx.gestor || Number(saldoDe(i.id).quantidade) > 0));
     limpar(lista, tabela([
       { t: "Código", v: (i) => h("code", null, i.codigo) },
@@ -57,8 +63,40 @@ export async function render(ctx, el) {
       ctx.financeiro ? { t: "Valor em estoque", v: (i) => lotesDe(i.id).length
           ? h("button", { type: "button", class: "fantasma", onclick: () => verLotes(i, lotesDe(i.id)) }, moeda(valorDe(i.id)), lotesDe(i.id).length > 1 ? ` (${lotesDe(i.id).length} lotes)` : "")
           : "—", classe: "num" } : null,
-      ctx.gestor ? { t: "", v: (i) => h("button", { type: "button", class: "fantasma", onclick: () => editarItem(i, recarregar), "aria-label": "Editar" }, icone("editar", { tam: 16 })) } : null,
+      ctx.gestor ? { t: "", v: (i) => h("div", { class: "acoes-linha" },
+          h("button", { type: "button", class: "fantasma", onclick: () => imprimirEtiquetas([etiquetaDe(i)], { titulo: `Etiqueta ${i.codigo}` }), "aria-label": "Etiqueta", title: "Etiqueta" }, icone("codigo", { tam: 16 })),
+          h("button", { type: "button", class: "fantasma", onclick: () => editarItem(i, recarregar), "aria-label": "Editar" }, icone("editar", { tam: 16 }))) } : null,
     ].filter(Boolean), filtrados, { vazio: "Nenhum material com esse filtro." }));
+    ultimosFiltrados = filtrados;
+  };
+  let ultimosFiltrados = [];
+  const campoBusca = h("input", { type: "search", placeholder: "Nome, código (MAT-…) ou código de barras", value: filtroTexto,
+    oninput: (e) => { filtroTexto = e.target.value; desenhar(); },
+    onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); const i = acharPorCodigo(itens, campoBusca.value); if (i) acoesDoMaterial(i); } } });
+  const acoesDoMaterial = (i) => {
+    const s = saldoDe(i.id);
+    modal(`${i.codigo} · ${i.nome}`, (fechar) => [
+      h("p", null, `Saldo nesta obra: `, h("strong", null, `${num(s.quantidade, 3)} ${i.unidade}`),
+        Number(s.aberto) > 0 ? ` (${num(s.aberto, 3)} ${i.unidade} aberto)` : ""),
+      h("div", { class: "botoes-grandes" },
+        pode ? botao("Pedir retirada", () => { fechar(); pedir(ctx, "retirada", auxilio, i); }, "ouro") : null,
+        pode ? botao("Devolver sobra", () => { fechar(); pedir(ctx, "devolucao", auxilio, i); }, "sec") : null,
+        ctx.gestor ? botao("Imprimir etiqueta", () => { fechar(); imprimirEtiquetas([etiquetaDe(i)]); }, "sec") : null,
+        ctx.gestor ? botao("Editar material", () => { fechar(); editarItem(i, recarregar); }, "sec") : null),
+    ]);
+  };
+  const escanear = async () => {
+    const cod = await lerCodigo();
+    if (!cod) return;
+    const local = acharPorCodigo(itens, cod);
+    if (local) { filtroTexto = local.codigo; campoBusca.value = local.codigo; desenhar(); return acoesDoMaterial(local); }
+    const achado = await rpc("buscar_codigo", { p_obra: ctx.obra.id, p_codigo: cod });
+    if (achado?.tipo === "ferramenta") {
+      sessionStorage.setItem("prumora_busca_ferr", achado.codigo);
+      aviso(`É a ferramenta ${achado.codigo} · ${achado.nome}.`); location.hash = `#/obra/${ctx.obra.id}/ferramentas`; return;
+    }
+    if (!ctx.gestor) return aviso(`O código ${cod} não está cadastrado. Peça ao gestor para ligar ao material.`, "erro");
+    ligarCodigo(cod, itens, recarregar);
   };
   desenhar();
 
@@ -75,8 +113,10 @@ export async function render(ctx, el) {
       ctx.financeiro ? botao("Vender / doar sobra", () => sobra(ctx, itens, saldoDe, recarregar), "sec") : null) : null,
     cartao("Estoque da obra", null,
       h("div", { class: "filtros" },
-        h("label", { class: "busca" }, icone("busca", { tam: 18 }),
-          h("input", { type: "search", placeholder: "Buscar por nome ou código (MAT-…)", value: filtroTexto, oninput: (e) => { filtroTexto = e.target.value; desenhar(); } })),
+        h("div", { class: "filtros-linha" },
+          h("label", { class: "busca" }, icone("busca", { tam: 18 }), campoBusca),
+          botao([icone("codigo", { tam: 18 }), " Escanear"], escanear, "ouro peq botao-ler"),
+          ctx.gestor ? botao("Etiquetas", () => imprimirEtiquetas(ultimosFiltrados.map(etiquetaDe), { titulo: "Etiquetas dos materiais" }), "sec peq") : null),
         h("div", { class: "chips" }, [["todos", "Todos"], ["consumivel", "Materiais"], ["acessorio", "Acessórios"], ["epi", "EPI"], ["parado", "Parados"]].map(([k, t]) =>
           h("button", { type: "button", class: "chip" + (k === filtroTipo ? " ativa" : ""), onclick: (e) => {
             filtroTipo = k; e.currentTarget.parentNode.querySelectorAll(".chip").forEach((c) => c.classList.toggle("ativa", c === e.currentTarget)); desenhar(); } }, t)))),
@@ -112,7 +152,7 @@ export async function render(ctx, el) {
 }
 
 // ---------- retirada / devolução com unidade, aberto e acessório ----------
-function pedir(ctx, tipo, { itens, saldoDe, ferramentas, recarregar }) {
+function pedir(ctx, tipo, { itens, saldoDe, ferramentas, recarregar }, pre = null) {
   const disponiveis = itens.filter((i) => i.situacao !== "parado" && (tipo === "devolucao" || Number(saldoDe(i.id).quantidade) > 0));
   if (!disponiveis.length) throw new Error(tipo === "retirada" ? "Não há material com saldo nesta obra." : "Nenhum material cadastrado.");
   const selItem = h("select", { required: true }, [h("option", { value: "" }, "Escolha o material…"),
@@ -162,14 +202,33 @@ function pedir(ctx, tipo, { itens, saldoDe, ferramentas, recarregar }) {
         fechar(); aviso(ctx.gestor ? "Pedido criado. Aprove-o na lista." : "Pedido enviado ao gestor."); recarregar();
       } catch (err) { aviso(err.message, "erro"); btn.disabled = false; }
     } },
-      h("div", { class: "campo largo" }, h("label", null, "Material (nome ou código)"), selItem), info,
+      h("div", { class: "campo largo" }, h("label", null, "Material (nome ou código)"),
+        h("div", { class: "campo-com-botao" }, selItem, botaoLer((cod) => {
+          const i = acharPorCodigo(disponiveis, cod);
+          if (!i) return aviso(`Código ${cod} não encontrado${tipo === "retirada" ? " (ou sem saldo nesta obra)" : ""}. Escolha pelo nome.`, "erro");
+          selItem.value = i.id; atualizar();
+        }))), info,
       h("div", { class: "campo" }, h("label", null, "Quantidade"), qtd),
       h("div", { class: "campo" }, h("label", null, "Unidade"), selUn),
       campoEtapa, campoFerr, campoAberta,
       h("div", { class: "campo largo" }, h("label", null, "Observação"), obs),
       h("div", { class: "acoes" }, btn));
   }, { largo: true });
+  if (pre && disponiveis.some((i) => i.id === pre.id)) selItem.value = pre.id;
   atualizar();
+}
+
+function ligarCodigo(cod, itens, recarregar) {
+  modal("Código não cadastrado", (fechar) => [
+    h("p", null, "O código ", h("code", null, cod), " ainda não está em nenhum material. Escolha o material para ligar: nas próximas leituras ele aparece direto."),
+    formulario([{ nome: "item", rotulo: "Material", tipo: "select", obrigatorio: true, opcoes: [["", "Escolha…"], ...itens.map((i) => [i.id, `${i.codigo} · ${i.nome}`])] }],
+      async (v) => {
+        const i = itens.find((x) => x.id === v.item);
+        await q(sb.from("itens").update({ codigos_barras: [...(i.codigos_barras || []), cod] }).eq("id", i.id));
+        fechar(); aviso(`Código ligado a ${i.nome}.`); recarregar();
+      }, { botao: "Ligar código" }),
+    h("p", { class: "dica" }, "Material novo? Cadastre em “+ Material” e leia o código lá."),
+  ]);
 }
 
 function recusarRetirada(r, recarregar) {
@@ -264,6 +323,15 @@ function editarItem(i, recarregar) {
     linhasUso.append(linha);
   };
   usos.forEach(addUso);
+  let codigos = [...(i?.codigos_barras || [])];
+  const listaCod = h("div", { class: "codigos-lista" });
+  const desenharCod = () => limpar(listaCod, codigos.length ? codigos.map((c) => h("span", { class: "selo cinza" }, c,
+    h("button", { type: "button", "aria-label": "Tirar", onclick: () => { codigos = codigos.filter((x) => x !== c); desenharCod(); } }, "×")))
+    : h("small", null, "Nenhum código do fabricante ligado."));
+  const addCod = (c) => { c = normCod(c); if (c && !codigos.includes(c)) codigos.push(c); desenharCod(); };
+  const digCod = h("input", { placeholder: "Digite ou leia o código", inputmode: "numeric",
+    onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); addCod(digCod.value); digCod.value = ""; } } });
+  desenharCod();
 
   modal(i ? `Editar ${i.codigo}` : "Novo material", (fechar) => {
     const form = formulario([
@@ -282,6 +350,8 @@ function editarItem(i, recarregar) {
       v.codigo = v.codigo || null;
       v.categoria = v.categoria || null;
       v.unidades_uso = [...linhasUso.children].map((l) => l._ler()).filter((u) => u.unidade && u.fator > 0);
+      if (digCod.value.trim()) addCod(digCod.value);
+      v.codigos_barras = codigos;
       if (i) await q(sb.from("itens").update(v).eq("id", i.id));
       else await q(sb.from("itens").insert(v));
       fechar(); aviso("Material salvo."); recarregar();
@@ -289,6 +359,9 @@ function editarItem(i, recarregar) {
     form.insertBefore(h("fieldset", null, h("legend", null, "Outras unidades de uso"),
       h("p", { class: "dica", style: { marginTop: 0 } }, "Compra em uma unidade e usa em outra. Ex.: 1 saco = 50 kg → unidade “kg”, quantos cabem “50”."),
       linhasUso, h("button", { type: "button", class: "sec peq", onclick: () => addUso() }, "+ Unidade de uso")), form.lastChild);
+    form.insertBefore(h("fieldset", null, h("legend", null, "Código de barras do produto"),
+      h("p", { class: "dica", style: { marginTop: 0 } }, "Leia o código que já vem no saco/caixa. Pode ligar mais de um (marcas diferentes). Areia, pedra e outros sem código: use a etiqueta do Prumora ou busque pelo nome."),
+      listaCod, h("div", { class: "campo-com-botao" }, digCod, botaoLer(addCod, "Ler"))), form.lastChild);
     return form;
   }, { largo: true });
 }

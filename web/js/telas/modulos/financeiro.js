@@ -2,6 +2,8 @@ import { sb, q, rpc, moeda, num, data, hoje, enviarImagem, urlsAssinadas } from 
 import { h, limpar, cartao, tabela, modal, formulario, aviso, botao, confirmar, kpi, selo } from "../../ui.js";
 import { icone } from "../../icones.js";
 import { CATEGORIAS_DESPESA, CATEGORIAS_RECEITA, nomeCat, FORMAS_PAGTO } from "../../constantes.js";
+import { secaoGanhos, registrarPagamento, tabelaContas } from "../ganhos.js";
+import { botaoLer, lerChaveNF, formatarChave } from "../../codigos.js";
 
 const TIPO_PAG = { diaria: "Diárias", semanal: "Semana", mensal: "Salário mensal", empreitada: "Empreitada", equipamento: "Equipamento / aluguel", outro: "Outro" };
 let aba = "resumo";
@@ -13,7 +15,8 @@ export async function render(ctx, el) {
 
   if (!ctx.financeiro) {
     const total = pagamentos.reduce((s, p) => s + Number(p.valor), 0);
-    return limpar(el, cartao("Meus pagamentos nesta obra", null,
+    const ganhos = await secaoGanhos(recarregar, { obraId: obra }).catch(() => null);
+    return limpar(el, ganhos, cartao("Meus pagamentos nesta obra", null,
       h("p", null, "Total recebido: ", h("strong", null, moeda(total))),
       tabela([
         { t: "Data", v: (p) => data(p.pago_em) }, { t: "Tipo", v: (p) => TIPO_PAG[p.tipo] || p.tipo },
@@ -21,20 +24,23 @@ export async function render(ctx, el) {
       ], pagamentos, { vazio: "Nenhum pagamento lançado." })));
   }
 
-  const [r, lanc, apur, movs, energia] = await Promise.all([
+  const [r, lanc, apur, movs, energia, dadosPag, contas] = await Promise.all([
     rpc("resumo_obra", { p_obra: obra }),
     q(sb.from("lancamentos").select("*, usuarios!lancamentos_profissional_id_fkey(nome_exibicao), fornecedores(nome)").eq("obra_id", obra).order("data", { ascending: false })),
     rpc("apurar_mao_obra", { p_obra: obra }),
     q(sb.from("movimentacoes").select("etapa_id, sinal, quantidade, custo_unitario").eq("obra_id", obra).eq("origem_tipo", "requisicao")),
     q(sb.from("vw_energia_diaria").select("etapa_id, kwh, custo").eq("obra_id", obra)),
+    q(sb.from("dados_pagamento").select("*")).catch(() => []),
+    rpc("contas_a_pagar").then((l) => l.filter((c) => c.obra_id === obra)).catch(() => []),
   ]);
+  const dadosDe = (id) => dadosPag.find((d) => d.usuario_id === id) || null;
   const notas = await urlsAssinadas("notas", lanc.map((l) => l.nota_foto));
   const c = r.custos;
   const orc = c.categorias.reduce((t, x) => t + Number(x.orcado), 0) || Number(c.orcamento_total) || 0;
   const gasto = c.categorias.reduce((t, x) => t + Number(x.realizado), 0);
   const pode = ctx.pode("financeiro");
 
-  const abas = { resumo: "Resumo", mao: "Mão de obra", despesas: "Despesas", receitas: "Receitas" };
+  const abas = { resumo: "Resumo", mao: "Mão de obra", contas: `Contas a pagar${contas.length ? ` (${contas.length})` : ""}`, despesas: "Despesas", receitas: "Receitas" };
   if (pode) ctx.fab({ texto: "Despesa", icone: "mais", fn: () => lancamento(ctx, "despesa", recarregar) });
 
   const porEtapa = ctx.raizes.map((e) => {
@@ -63,16 +69,17 @@ export async function render(ctx, el) {
     ],
     mao: () => [
       cartao("Apuração da mão de obra", pode ? botao("+ Pagamento", () => pagamento(ctx, null, recarregar), "ouro peq") : null,
-        h("p", { class: "dica" }, "Dias contados pelos registros de trabalho. Dias em etapas de empreitada não contam diária. O profissional não vê estes valores."),
+        h("p", { class: "dica" }, "Dias contados pela presença no diário e pelos registros de trabalho. Dias em etapa de empreitada não contam diária. Empreitada conta pelo andamento da etapa. Cada profissional vê só os próprios valores."),
         tabela([
           { t: "Profissional", v: (x) => [h("strong", null, x.nome), h("small", null, ` ${x.funcao || ""}`)] },
           { t: "Forma", v: (x) => x.forma ? `${FORMAS_PAGTO.find((f) => f[0] === x.forma)?.[1]}${x.forma !== "empreitada" ? " " + moeda(x.valor) : ""}` : h("span", { class: "alerta" }, "não definida") },
-          { t: "Dias", v: (x) => `${x.dias}${x.forma === "semanal" ? ` (${x.semanas} sem.)` : x.forma === "mensal" ? ` (${x.meses} mês)` : ""}`, classe: "num" },
-          { t: "Apurado", v: (x) => moeda(x.apurado), classe: "num" },
-          { t: "Empreitadas", v: (x) => moeda(x.empreitadas), classe: "num" },
+          { t: "Dias", v: (x) => [`${x.dias}${x.forma === "semanal" ? ` (${x.semanas} sem.)` : x.forma === "mensal" ? ` (${x.meses} mês)` : ""}`,
+              x.faltas ? h("small", { class: "alerta" }, ` · ${x.faltas} falta(s)`) : null], classe: "num" },
+          { t: "Pelos dias", v: (x) => moeda(x.apurado), classe: "num" },
+          { t: "Empreitadas", v: (x) => Number(x.empreitadas) ? [moeda(x.empreitadas_ganho), h("small", null, ` de ${moeda(x.empreitadas)}`)] : "—", classe: "num" },
           { t: "Pago", v: (x) => moeda(x.pago), classe: "num" },
-          { t: "A pagar", v: (x) => { const s = Number(x.apurado) + Number(x.empreitadas) - Number(x.pago); return h("strong", { class: s > 0 ? "alerta" : "positivo" }, moeda(s)); }, classe: "num" },
-          pode ? { t: "", v: (x) => botao("Pagar", () => pagamento(ctx, x, recarregar), "sec peq") } : null,
+          { t: "A pagar", v: (x) => h("strong", { class: x.saldo > 0 ? "alerta" : "positivo" }, x.saldo < 0 ? `${moeda(-x.saldo)} adiantado` : moeda(x.saldo)), classe: "num" },
+          pode ? { t: "", v: (x) => botao("Pagar", () => registrarPagamento({ obra_id: obra, usuario_id: x.usuario_id, nome: x.nome, forma: x.forma, saldo: x.saldo, dados: dadosDe(x.usuario_id) }, recarregar), "ouro peq") } : null,
         ].filter(Boolean), apur, { vazio: "Sem profissionais na obra." }),
         h("small", null, "Defina diária, semanal ou mensal em Equipe → Editar.")),
       cartao("Pagamentos", null, tabela([
@@ -85,6 +92,9 @@ export async function render(ctx, el) {
         }, "fantasma peq") } : null,
       ].filter(Boolean), pagamentos, { vazio: "Nenhum pagamento lançado." })),
     ],
+    contas: () => cartao("Contas a pagar das compras", null,
+      h("p", { class: "dica" }, "Parcelas de cartão de crédito, boleto, crediário e fiado. Compra à vista já entra como paga."),
+      tabelaContas(contas, recarregar, { comObra: false })),
     despesas: () => listaLanc("despesa"),
     receitas: () => listaLanc("receita"),
   };
@@ -150,6 +160,7 @@ function lancamento(ctx, tipo, recarregar) {
       { nome: "etapa_id", rotulo: "Etapa", tipo: "select", opcoes: [["", "—"], ...ctx.opcoesEtapas()] },
       { nome: "profissional_id", rotulo: "Funcionário (refeição, transporte…)", tipo: "select", opcoes: [["", "—"], ...ctx.membros.map((m) => [m.usuario_id, m.usuarios.nome_exibicao])] },
       { nome: "nota_numero", rotulo: "Número da nota fiscal" },
+      { nome: "nota_chave", rotulo: "Chave da nota (44 números)", placeholder: "Leia o código de barras da nota" },
       { nome: "nota", rotulo: "Foto da nota fiscal", tipo: "arquivo", aceita: "image/*,application/pdf" },
     ], async (v) => {
       const terc = v.categoria === "terceirizado";
@@ -158,7 +169,8 @@ function lancamento(ctx, tipo, recarregar) {
       let nota_foto = null;
       if (v.nota?.length) nota_foto = await enviarImagem("notas", `${ctx.obra.id}/financeiro`, v.nota[0]);
       const { nota, ...dados } = v;
-      for (const k of ["etapa_id", "profissional_id", "empresa", "nota_numero"]) dados[k] = dados[k] || null;
+      for (const k of ["etapa_id", "profissional_id", "empresa", "nota_numero", "nota_chave"]) dados[k] = dados[k] || null;
+      if (dados.nota_chave) { const nf = lerChaveNF(dados.nota_chave); if (!nf) throw new Error("A chave da nota precisa ter 44 números."); dados.nota_chave = nf.chave; }
       await q(sb.from("lancamentos").insert({ ...dados, nota_foto, tipo, obra_id: ctx.obra.id }));
       fechar(); aviso("Lançado no financeiro."); recarregar();
     });
@@ -168,6 +180,14 @@ function lancamento(ctx, tipo, recarregar) {
       form.querySelector("[name=nota]").closest(".campo").querySelector("label").textContent = cat === "terceirizado" ? "Foto da nota fiscal *" : "Foto da nota fiscal";
     };
     form.addEventListener("change", ajustar); ajustar();
+    const campoChave = form.querySelector("[name=nota_chave]");
+    campoChave.closest(".campo").append(botaoLer((t) => {
+      const nf = lerChaveNF(t);
+      if (!nf) return aviso("Isso não é o código de uma nota fiscal.", "erro");
+      campoChave.value = formatarChave(nf.chave);
+      form.querySelector("[name=nota_numero]").value = nf.numero;
+      aviso(`${nf.modelo} nº ${nf.numero} · CNPJ ${nf.cnpjFormatado}${nf.valida ? "" : " (confira: dígito não bate)"}`);
+    }, "Ler código da nota", { titulo: "Código da nota fiscal", dica: "Leia o código de barras do DANFE ou o QR Code do cupom." }));
     return form;
   }, { largo: true });
 }

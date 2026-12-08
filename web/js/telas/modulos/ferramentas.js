@@ -2,6 +2,7 @@ import { sb, q, rpc, funcao, num, moeda, data, dataHora, hoje } from "../../sb.j
 import { h, limpar, cartao, tabela, selo, modal, formulario, aviso, botao, confirmar } from "../../ui.js";
 import { icone } from "../../icones.js";
 import { COBRANCA } from "../../constantes.js";
+import { lerCodigo, imprimirEtiquetas } from "../../codigos.js";
 
 const EST = { disponivel: ["Disponível", "verde"], em_uso: ["Em uso", "azul"], quebrada: ["Quebrada", "vermelho"],
               manutencao: ["Em manutenção", "amarelo"], inativa: ["Inativa", "cinza"], alugada: ["Alugada p/ terceiro", "roxo"] };
@@ -10,6 +11,8 @@ let filtroEstado = "todas", filtroTexto = "";
 
 export async function render(ctx, el) {
   const obra = ctx.obra.id;
+  const vindo = sessionStorage.getItem("prumora_busca_ferr");
+  if (vindo) { filtroTexto = vindo; filtroEstado = "todas"; sessionStorage.removeItem("prumora_busca_ferr"); }
   const inicioMes = new Date(); inicioMes.setDate(1);
   const [ferramentas, emprestimos, plugs, usos, ocorr, alugueis, fornecedores] = await Promise.all([
     q(sb.from("ferramentas").select("*, plugs(id, nome, online, ligado, potencia_atual_w, amperagem), dono:usuarios!ferramentas_dono_id_fkey(nome_exibicao), fornecedores(nome)").order("nome")),
@@ -53,6 +56,8 @@ export async function render(ctx, el) {
       if (f.estado === "alugada" && a && ctx.financeiro) acoes.push(botao("Receber de volta", () => receberAluguel(a, f, recarregar), "verde peq"));
     }
     acoes.push(botao("Histórico", () => historico(ctx, f), "fantasma peq"));
+    if (ctx.gestor) acoes.push(h("button", { type: "button", class: "fantasma", title: "Etiqueta", "aria-label": "Etiqueta",
+      onclick: () => imprimirEtiquetas([etiquetaFerr(f)], { titulo: `Etiqueta ${f.codigo}` }) }, icone("codigo", { tam: 16 })));
     if (ctx.gestor) acoes.push(h("button", { type: "button", class: "fantasma", onclick: () => editar(ctx, f, plugs, fornecedores, recarregar), "aria-label": "Editar" }, icone("editar", { tam: 16 })));
 
     return h("article", { class: "ferr" },
@@ -72,10 +77,12 @@ export async function render(ctx, el) {
   };
 
   const lista = h("div", { class: "lista-ferr" });
+  let visiveis = [];
   const desenhar = () => {
     const t = filtroTexto.trim().toLowerCase();
     const fs = ferramentas.filter((f) => (filtroEstado === "todas" ? f.estado !== "inativa" : f.estado === filtroEstado) &&
-      (!t || `${f.nome} ${f.codigo} ${f.tipo || ""}`.toLowerCase().includes(t)));
+      (!t || `${f.nome} ${f.codigo} ${f.tipo || ""} ${f.patrimonio || ""} ${(f.codigos_barras || []).join(" ")}`.toLowerCase().includes(t)));
+    visiveis = fs;
     limpar(lista, fs.length ? fs.map(cartaoFerr) : h("p", { class: "vazio" }, "Nenhuma ferramenta com esse filtro."));
   };
   desenhar();
@@ -97,8 +104,24 @@ export async function render(ctx, el) {
     })) : null,
     cartao("Todas as ferramentas", null,
       h("div", { class: "filtros" },
-        h("label", { class: "busca" }, icone("busca", { tam: 18 }),
-          h("input", { type: "search", placeholder: "Buscar por nome, tipo ou código (FER-…)", value: filtroTexto, oninput: (e) => { filtroTexto = e.target.value; desenhar(); } })),
+        h("div", { class: "filtros-linha" },
+          h("label", { class: "busca" }, icone("busca", { tam: 18 }),
+            h("input", { type: "search", placeholder: "Nome, tipo ou código (FER-…)", value: filtroTexto, oninput: (e) => { filtroTexto = e.target.value; desenhar(); } })),
+          botao([icone("codigo", { tam: 18 }), " Escanear"], async (ev) => {
+            const cod = await lerCodigo({ dica: "Leia a etiqueta da ferramenta (FER-…) ou o código de patrimônio." });
+            if (!cod) return;
+            const c = cod.replace(/\s/g, "").toUpperCase();
+            const f = ferramentas.find((x) => [x.codigo, x.patrimonio, ...(x.codigos_barras || [])].some((k) => String(k || "").toUpperCase() === c));
+            if (!f) {
+              const r = await rpc("buscar_codigo", { p_obra: obra, p_codigo: cod });
+              if (r?.tipo === "material") { aviso(`É o material ${r.codigo} · ${r.nome} (veja no Almoxarifado).`); return; }
+              return aviso(`Nenhuma ferramenta com o código ${cod}.`, "erro");
+            }
+            filtroTexto = f.codigo; filtroEstado = "todas";
+            const inp = ev.target.closest(".filtros").querySelector("input"); if (inp) inp.value = f.codigo;
+            desenhar();
+          }, "ouro peq botao-ler"),
+          ctx.gestor ? botao("Etiquetas", () => imprimirEtiquetas(visiveis.map(etiquetaFerr), { titulo: "Etiquetas das ferramentas" }), "sec peq") : null),
         h("div", { class: "chips" }, [["todas", "Todas"], ["disponivel", "Disponíveis"], ["em_uso", "Em uso"], ["quebrada", "Quebradas"], ["manutencao", "Manutenção"], ["alugada", "Alugadas"], ["inativa", "Inativas"]]
           .map(([k, t]) => h("button", { type: "button", class: "chip" + (k === filtroEstado ? " ativa" : ""), onclick: (ev) => {
             filtroEstado = k; ev.currentTarget.parentNode.querySelectorAll(".chip").forEach((c) => c.classList.toggle("ativa", c === ev.currentTarget)); desenhar(); } }, t)))),
@@ -113,6 +136,8 @@ export async function render(ctx, el) {
         { t: "Controle", v: (p) => controlePlug(p, recarregar) },
       ], plugs, { vazio: "Sem tomadas cadastradas (Dados da obra → Tomadas). Sem tomada, use Iniciar/Parar uso." })] : null));
 }
+
+const etiquetaFerr = (f) => ({ codigo: f.codigo, nome: f.nome, linha2: [f.tipo, f.patrimonio && f.patrimonio !== f.codigo ? `Patr. ${f.patrimonio}` : null].filter(Boolean).join(" · ") });
 
 function controlePlug(p, recarregar) {
   const acionar = (ligar) => botao(ligar ? "Ligar" : "Desligar", async () => {

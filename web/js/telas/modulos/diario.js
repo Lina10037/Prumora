@@ -1,21 +1,25 @@
 import { sb, q, rpc, data, hoje } from "../../sb.js";
-import { h, limpar, secao, modal, formulario, aviso, botao, confirmar, selo } from "../../ui.js";
+import { h, limpar, secao, modal, formulario, aviso, botao, confirmar, selo, iniciais } from "../../ui.js";
 import { icone } from "../../icones.js";
-import { IMPEDIMENTOS, nomeImp } from "../../constantes.js";
+import { IMPEDIMENTOS, nomeImp, MOTIVOS_FALTA, nomeMotivoFalta, SITUACAO_PRESENCA, CLIMAS, nomeEsp } from "../../constantes.js";
 
-const CLIMA = [["", "—"], ["Sol", "Sol"], ["Nublado", "Nublado"], ["Chuva", "Chuva"], ["Chuva forte (parado)", "Chuva forte (parado)"]];
+const SIT = { presente: ["Veio", "verde"], faltou: ["Faltou", "vermelho"], folga: ["Não era dia", "cinza"] };
 
 export async function render(ctx, el, filtroEtapa = "") {
   const obra = ctx.obra.id;
-  const [registros, fotos, apont] = await Promise.all([
+  const [registros, apont, fotos, presencas] = await Promise.all([
     q(sb.from("diario").select("*, usuarios(nome_exibicao)").eq("obra_id", obra).order("data", { ascending: false }).order("criado_em", { ascending: false }).limit(60)),
     q(sb.from("apontamentos").select("*, usuarios(nome_exibicao), tarefas(titulo, etapa_id)").eq("obra_id", obra).not("diario_id", "is", null).order("criado_em", { ascending: false }).limit(300)),
     (() => { let c = sb.from("fotos").select("*").eq("obra_id", obra).order("tirada_em", { ascending: false }).limit(200);
              if (filtroEtapa) c = c.eq("etapa_id", filtroEtapa); return q(c); })(),
+    q(sb.from("diario_presencas").select("*, usuarios(nome_exibicao)").eq("obra_id", obra)),
   ]);
   const urls = await urlsAssinadas(fotos.map((f) => f.caminho));
   const recarregar = () => render(ctx, el, filtroEtapa);
   const pode = ctx.pode("diario");
+  const podeFotos = ctx.obra.status !== "finalizada" || pode;
+  const hojeJa = registros.find((r) => r.data === hoje());
+  const presDe = (id) => presencas.filter((p) => p.diario_id === id);
 
   const filtro = h("select", { onchange: (e) => render(ctx, el, e.target.value) },
     [["", "Todas as etapas"], ...ctx.opcoesEtapas()].map(([v, t]) => h("option", { value: v, selected: v === filtroEtapa }, t)));
@@ -23,38 +27,52 @@ export async function render(ctx, el, filtroEtapa = "") {
   const miniatura = (f) => h("figure", { class: "foto" },
     h("a", { href: urls[f.caminho], target: "_blank", rel: "noopener" }, h("img", { src: urls[f.caminho], alt: f.legenda || "Foto da obra", loading: "lazy" })),
     h("figcaption", null, `${data(f.tirada_em)} · ${ctx.nomeEtapa(f.etapa_id)}`, f.legenda ? h("br") : null, f.legenda || ""),
-    (f.autor_id === ctx.eu.id || ctx.gestor) && pode ? botao("Apagar", async () => {
+    (f.autor_id === ctx.eu.id || ctx.gestor) && podeFotos ? botao("Apagar", async () => {
       if (!(await confirmar("Apagar esta foto?", { perigo: true, ok: "Apagar" }))) return;
       await sb.storage.from("fotos").remove([f.caminho]);
       await q(sb.from("fotos").delete().eq("id", f.id));
       recarregar();
     }, "sec peq") : null);
 
-  if (pode) ctx.fab({ texto: "Registro do dia", icone: "diario", fn: () => novoRegistro(ctx, recarregar) });
+  const abrir = (reg = null) => registroDoDia(ctx, recarregar, reg, reg ? presDe(reg.id) : null);
+  if (pode) ctx.fab({ texto: hojeJa ? "Diário de hoje" : "Presença de hoje", icone: "diario", fn: () => abrir(hojeJa || null) });
+  const quem = ctx.perms.responsavel_nome;
   limpar(el,
+    h("div", { class: "aviso-compra" }, icone("equipe"),
+      h("span", null, quem ? ["Quem preenche o diário é o responsável da obra: ", h("strong", null, quem), "."]
+        : ctx.gestor ? ["Ainda não tem responsável da obra. Escolha um em ", h("a", { href: `#/obra/${obra}/equipe` }, "Equipe"), " (até lá, você preenche)."]
+        : "O gestor ainda não escolheu o responsável da obra.")),
     pode ? h("div", { class: "barra-acoes" },
-      botao("+ Registro do dia", () => novoRegistro(ctx, recarregar)),
-      botao("Enviar fotos", () => enviarFotos(ctx, null, recarregar), "sec")) : null,
+      botao(hojeJa ? "Editar o dia de hoje" : "Marcar presença de hoje", () => abrir(hojeJa || null), "ouro"),
+      botao("Outro dia", () => abrir(null), "sec"),
+      podeFotos ? botao("Enviar fotos", () => enviarFotos(ctx, null, recarregar), "sec") : null)
+      : podeFotos ? h("div", { class: "barra-acoes" }, botao("Enviar fotos", () => enviarFotos(ctx, null, recarregar), "sec")) : null,
+    secao("Diário de obra", registros.length ? registros.map((r) => {
+      const ps = presDe(r.id);
+      return h("article", { class: "diario" + (r.situacao !== "normal" ? " com-impedimento" : "") },
+        h("div", { class: "linha" }, h("strong", null, data(r.data)), h("small", null, `${r.clima || ""} · ${r.usuarios?.nome_exibicao}`)),
+        r.situacao !== "normal" || r.impedimento ? h("div", { class: "acoes-linha" },
+          r.situacao === "parada" ? selo("Obra parada", "vermelho") : r.situacao === "remanejada" ? selo("Equipe remanejada", "amarelo") : null,
+          r.impedimento ? selo(nomeImp(r.impedimento), "vermelho") : null,
+          r.etapa_parada ? h("small", null, ` Parou: ${ctx.nomeEtapa(r.etapa_parada)}`) : null,
+          r.remanejado_para ? h("small", null, ` → foi para: ${ctx.nomeEtapa(r.remanejado_para)}`) : null) : null,
+        ps.length ? h("div", { class: "presenca-resumo" }, ps.map((p) => selo(
+          `${p.usuarios?.nome_exibicao}${p.situacao === "faltou" ? ` · faltou (${nomeMotivoFalta(p.motivo)})` : p.situacao === "folga" ? " · não era dia" : ""}`, SIT[p.situacao][1])))
+          : r.equipe ? h("p", null, h("small", null, "Equipe: "), r.equipe) : null,
+        r.texto ? h("p", null, r.texto) : null,
+        apont.some((a) => a.diario_id === r.id) ? h("ul", { class: "linha-tempo" }, apont.filter((a) => a.diario_id === r.id).map((a) =>
+          h("li", null, h("strong", null, a.usuarios?.nome_exibicao), a.situacao === "concluida" ? " concluiu " : ` deixou em ${a.percentual}% `,
+            h("em", null, a.tarefas?.titulo), h("small", null, ` · ${ctx.nomeEtapa(a.tarefas?.etapa_id)}`)))) : null,
+        r.ocorrencias ? h("p", { class: "alerta" }, "Ocorrências: ", r.ocorrencias) : null,
+        h("div", { class: "galeria peq" }, fotos.filter((f) => f.diario_id === r.id).map(miniatura)),
+        h("div", { class: "acoes-linha" },
+          pode || ctx.gestor ? botao("Editar", () => abrir(r), "sec peq") : null,
+          podeFotos && (pode || r.autor_id === ctx.eu.id || ctx.gestor) ? botao("+ Fotos neste dia", () => enviarFotos(ctx, r, recarregar), "sec peq") : null));
+    }) : h("p", { class: "vazio" }, "Nenhum registro ainda.")),
     secao("Fotos por etapa",
       h("p", { class: "dica" }, "Fotografe os conduítes e a passagem do fio neutro antes do reboco."),
       filtro,
-      fotos.length ? h("div", { class: "galeria" }, fotos.map(miniatura)) : h("p", { class: "vazio" }, "Nenhuma foto.")),
-    secao("Diário de obra", registros.length ? registros.map((r) => h("article", { class: "diario" + (r.situacao !== "normal" ? " com-impedimento" : "") },
-      h("div", { class: "linha" }, h("strong", null, data(r.data)), h("small", null, `${r.clima || ""} · ${r.usuarios?.nome_exibicao}`)),
-      r.situacao !== "normal" || r.impedimento ? h("div", { class: "acoes-linha" },
-        r.situacao === "parada" ? selo("Obra parada", "vermelho") : r.situacao === "remanejada" ? selo("Equipe remanejada", "amarelo") : null,
-        r.impedimento ? selo(nomeImp(r.impedimento), "vermelho") : null,
-        r.etapa_parada ? h("small", null, ` Parou: ${ctx.nomeEtapa(r.etapa_parada)}`) : null,
-        r.remanejado_para ? h("small", null, ` → foi para: ${ctx.nomeEtapa(r.remanejado_para)}`) : null) : null,
-      r.equipe ? h("p", null, h("small", null, "Equipe: "), r.equipe) : null,
-      h("p", null, r.texto),
-      apont.some((a) => a.diario_id === r.id) ? h("ul", { class: "linha-tempo" }, apont.filter((a) => a.diario_id === r.id).map((a) =>
-        h("li", null, h("strong", null, a.usuarios?.nome_exibicao), a.situacao === "concluida" ? " concluiu " : ` deixou em ${a.percentual}% `,
-          h("em", null, a.tarefas?.titulo), h("small", null, ` · ${ctx.nomeEtapa(a.tarefas?.etapa_id)}`)))) : null,
-      r.ocorrencias ? h("p", { class: "alerta" }, "Ocorrências: ", r.ocorrencias) : null,
-      h("div", { class: "galeria peq" }, fotos.filter((f) => f.diario_id === r.id).map(miniatura)),
-      pode && (r.autor_id === ctx.eu.id || ctx.gestor) ? botao("+ Fotos neste dia", () => enviarFotos(ctx, r, recarregar), "sec peq") : null,
-    )) : h("p", { class: "vazio" }, "Nenhum registro ainda.")));
+      fotos.length ? h("div", { class: "galeria" }, fotos.map(miniatura)) : h("p", { class: "vazio" }, "Nenhuma foto.")));
 }
 
 async function urlsAssinadas(caminhos) {
@@ -63,49 +81,96 @@ async function urlsAssinadas(caminhos) {
   return Object.fromEntries((lista || []).map((x) => [x.path, x.signedUrl]));
 }
 
-async function novoRegistro(ctx, recarregar) {
+/** Registro do dia: toque em quem veio / faltou; o resto é opcional */
+async function registroDoDia(ctx, recarregar, reg, presAntes) {
   const tarefas = await q(sb.from("tarefas").select("*").eq("obra_id", ctx.obra.id).neq("status", "concluida").order("criado_em"));
+  const equipe = ctx.profissionais;
+  if (!equipe.length) throw new Error("Ninguém na equipe ainda. Convide ou adicione os funcionários em Equipe.");
+  const estado = new Map(equipe.map((m) => {
+    const p = presAntes?.find((x) => x.usuario_id === m.usuario_id);
+    return [m.usuario_id, { situacao: p?.situacao || "presente", motivo: p?.motivo || "", observacao: p?.observacao || "" }];
+  }));
+
+  const linhaPessoa = (m) => {
+    const st = estado.get(m.usuario_id);
+    const motivo = h("select", { "aria-label": "Motivo da falta" }, [["", "Motivo da falta…"], ...MOTIVOS_FALTA].map(([v, t]) => h("option", { value: v, selected: v === st.motivo }, t)));
+    const obs = h("input", { placeholder: "Detalhe (opcional)", value: st.observacao });
+    const caixaMotivo = h("div", { class: "presenca-motivo", hidden: st.situacao !== "faltou" }, motivo, obs);
+    motivo.addEventListener("change", () => { st.motivo = motivo.value; });
+    obs.addEventListener("input", () => { st.observacao = obs.value; });
+    const opcoes = h("div", { class: "presenca-opcoes" }, SITUACAO_PRESENCA.map(([k, t]) =>
+      h("button", { type: "button", class: `${k}${st.situacao === k ? " ativa" : ""}`, onclick: (e) => {
+        st.situacao = k; opcoes.querySelectorAll("button").forEach((b) => b.classList.toggle("ativa", b === e.currentTarget));
+        caixaMotivo.hidden = k !== "faltou"; if (k === "faltou") motivo.focus();
+      } }, t)));
+    return h("div", { class: "presenca-linha" },
+      h("span", { class: "avatar" }, iniciais(m.usuarios.nome_exibicao)),
+      h("span", { class: "pl-nome" }, h("strong", null, m.usuarios.nome_exibicao), h("small", null, (m.especialidades || []).map(nomeEsp).join(", ") || m.funcao)),
+      opcoes, caixaMotivo);
+  };
+
   const minhas = ctx.perms.especialidades || [];
   const espDe = (t) => { const e = ctx.etapas.find((x) => x.id === t.etapa_id); const p = e && ctx.etapas.find((x) => x.id === e.parent_id); return t.especialidade || e?.especialidade || p?.especialidade || null; };
   const possiveis = tarefas.filter((t) => ctx.gestor || t.responsavel_id === ctx.eu.id || !espDe(t) || minhas.includes(espDe(t)));
-  const escolhas = possiveis.map((t) => ({ t, sel: h("select", null, [["", "Não trabalhei"], ["100", "Terminei"], ["25", "Fiz até 25%"], ["50", "Fiz até 50%"], ["75", "Fiz até 75%"], ["90", "Fiz até 90%"]]
+  const escolhas = possiveis.map((t) => ({ t, sel: h("select", null, [["", "Não mexeu"], ["100", "Terminou"], ["25", "Até 25%"], ["50", "Até 50%"], ["75", "Até 75%"], ["90", "Até 90%"]]
     .map(([v, x]) => h("option", { value: v }, x))) }));
 
-  modal("Registro do dia", (fechar) => {
-    const form = formulario([
-      { nome: "data", rotulo: "Data", tipo: "date", obrigatorio: true, valor: hoje() },
-      { nome: "clima", rotulo: "Clima", tipo: "select", opcoes: CLIMA },
-      { nome: "situacao", rotulo: "Como foi o dia", tipo: "select", valor: "normal",
-        opcoes: [["normal", "Trabalho normal"], ["parada", "Obra parada"], ["remanejada", "Parou uma etapa e fomos para outra"]] },
-      { nome: "impedimento", rotulo: "Motivo (se teve problema)", tipo: "select", opcoes: [["", "Nenhum"], ...IMPEDIMENTOS] },
-      { nome: "etapa_parada", rotulo: "Etapa que parou", tipo: "select", opcoes: [["", "—"], ...ctx.opcoesEtapas()] },
-      { nome: "remanejado_para", rotulo: "Foi trabalhar em", tipo: "select", opcoes: [["", "—"], ...ctx.opcoesEtapas()], dica: "Para não parar a obra; depois volta para a etapa que parou." },
-      { nome: "equipe", rotulo: "Equipe presente", placeholder: "João (pedreiro), Carlos (servente)…" },
-      { nome: "texto", rotulo: "Resumo do dia", tipo: "textarea", obrigatorio: true, linhas: 3 },
-      { nome: "ocorrencias", rotulo: "Detalhes do problema", tipo: "textarea", linhas: 2, placeholder: "Ex.: faltou cimento, chegou só às 14h" },
-      { nome: "etapa_id", rotulo: "Etapa das fotos", tipo: "select", opcoes: [["", "—"], ...ctx.opcoesEtapas()] },
-      { nome: "arquivos", rotulo: "Fotos", tipo: "arquivo", aceita: "image/*", multiplo: true },
-    ], async (v) => {
-      const { arquivos, etapa_id, ...dados } = v;
-      for (const k of ["impedimento", "etapa_parada", "remanejado_para"]) if (!dados[k]) dados[k] = null;
-      if (dados.situacao !== "normal" && !dados.impedimento) throw new Error("Informe o motivo da obra parar ou mudar de etapa.");
-      const reg = await q(sb.from("diario").insert({ ...dados, obra_id: ctx.obra.id, autor_id: ctx.eu.id }).select().single());
-      let n = 0;
-      for (const x of escolhas) {
-        if (!x.sel.value) continue;
-        await rpc("apontar", { p_tarefa: x.t.id, p_percentual: Number(x.sel.value) === 100 ? 100 : Math.min(95, Math.max(Number(x.sel.value), x.t.percentual)), p_data: dados.data, p_diario: reg.id });
-        n++;
-      }
-      await subir(ctx, arquivos, { etapa_id, diario_id: reg.id, tirada_em: dados.data });
-      fechar(); aviso(n ? `Registro salvo com ${n} tarefa(s) atualizada(s).` : "Registro salvo."); recarregar();
-    });
-    if (escolhas.length) {
-      form.insertBefore(h("fieldset", null, h("legend", null, "Tarefas que você trabalhou hoje"),
-        h("p", { class: "dica", style: { marginTop: 0 } }, "Marque o quanto ficou pronto. A barra da tarefa e da etapa sobe sozinha."),
+  let clima = reg?.clima || "";
+  const chipsClima = h("div", { class: "chips-clima" }, CLIMAS.map(([k, t]) => h("button", { type: "button", class: "chip" + (clima === k ? " ativa" : ""),
+    onclick: (e) => { clima = clima === k ? "" : k; chipsClima.querySelectorAll(".chip").forEach((c) => c.classList.toggle("ativa", c === e.currentTarget && clima === k)); } }, t)));
+  const dia = h("input", { type: "date", value: reg?.data || hoje(), max: hoje(), required: true, disabled: !!reg });
+  const situacao = h("select", null, [["normal", "Trabalho normal"], ["parada", "Obra parada"], ["remanejada", "Parou uma etapa e foram para outra"]]
+    .map(([v, t]) => h("option", { value: v, selected: v === (reg?.situacao || "normal") }, t)));
+  const impedimento = h("select", null, [["", "Motivo…"], ...IMPEDIMENTOS].map(([v, t]) => h("option", { value: v, selected: v === (reg?.impedimento || "") }, t)));
+  const etapaParada = h("select", null, [["", "Etapa que parou…"], ...ctx.opcoesEtapas()].map(([v, t]) => h("option", { value: v, selected: v === (reg?.etapa_parada || "") }, t)));
+  const remanejado = h("select", null, [["", "Foram trabalhar em…"], ...ctx.opcoesEtapas()].map(([v, t]) => h("option", { value: v, selected: v === (reg?.remanejado_para || "") }, t)));
+  const caixaProblema = h("div", { class: "form" },
+    h("div", { class: "campo" }, h("label", null, "Motivo"), impedimento),
+    h("div", { class: "campo" }, h("label", null, "Etapa que parou"), etapaParada),
+    h("div", { class: "campo" }, h("label", null, "Foram para (remanejamento)"), remanejado));
+  const trocarSit = () => { caixaProblema.hidden = situacao.value === "normal"; remanejado.parentNode.hidden = situacao.value !== "remanejada"; };
+  situacao.addEventListener("change", trocarSit);
+  const texto = h("textarea", { rows: 2, placeholder: "Resumo do dia (opcional)" }, reg?.texto || "");
+  const fotos = h("input", { type: "file", accept: "image/*", multiple: true });
+
+  modal(reg ? `Diário de ${data(reg.data)}` : "Presença e registro do dia", (fechar) => {
+    const btn = h("button", { type: "submit", class: "ouro" }, icone("check"), "Salvar o dia");
+    const form = h("form", { class: "pilha", onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        const lista = equipe.map((m) => ({ usuario_id: m.usuario_id, ...estado.get(m.usuario_id) }));
+        const semMotivo = lista.find((x) => x.situacao === "faltou" && !x.motivo);
+        if (semMotivo) throw new Error(`Escolha o motivo da falta de ${equipe.find((m) => m.usuario_id === semMotivo.usuario_id).usuarios.nome_exibicao}.`);
+        if (situacao.value !== "normal" && !impedimento.value) throw new Error("Diga o motivo da obra parar ou mudar de etapa.");
+        btn.disabled = true;
+        const id = await rpc("salvar_diario", { p_obra: ctx.obra.id, p_data: dia.value, p_presencas: lista,
+          p_clima: clima || null, p_texto: texto.value || null, p_situacao: situacao.value, p_impedimento: impedimento.value || null,
+          p_etapa_parada: etapaParada.value || null, p_remanejado_para: situacao.value === "remanejada" ? remanejado.value || null : null });
+        let n = 0;
+        for (const x of escolhas) {
+          if (!x.sel.value) continue;
+          await rpc("apontar", { p_tarefa: x.t.id, p_percentual: Number(x.sel.value) === 100 ? 100 : Math.min(95, Math.max(Number(x.sel.value), x.t.percentual)), p_data: dia.value, p_diario: id });
+          n++;
+        }
+        await subir(ctx, [...fotos.files], { diario_id: id, tirada_em: dia.value });
+        const faltas = lista.filter((x) => x.situacao === "faltou").length;
+        fechar(); aviso(`Dia salvo: ${lista.filter((x) => x.situacao === "presente").length} presente(s)${faltas ? `, ${faltas} falta(s)` : ""}${n ? `, ${n} tarefa(s) atualizada(s)` : ""}.`); recarregar();
+      } catch (err) { aviso(err.message, "erro"); btn.disabled = false; }
+    } },
+      h("div", { class: "form" },
+        h("div", { class: "campo" }, h("label", null, "Dia"), dia),
+        h("div", { class: "campo" }, h("label", null, "Clima"), chipsClima)),
+      h("h3", { style: { margin: ".2rem 0 0" } }, "Quem veio hoje?"),
+      h("p", { class: "dica", style: { margin: 0 } }, "Todo mundo começa como “Veio”. Toque em “Faltou” e escolha o motivo de quem não veio."),
+      h("div", { class: "presenca" }, equipe.map(linhaPessoa)),
+      h("div", { class: "campo" }, h("label", null, "Como foi o dia"), situacao), caixaProblema,
+      escolhas.length ? h("details", null, h("summary", null, `Andamento das tarefas (${escolhas.length}) — opcional`),
         h("div", { class: "lista-apont" }, escolhas.map((x) => h("div", { class: "linha" },
-          h("span", null, h("strong", null, x.t.titulo), h("br"), h("small", null, `${ctx.nomeEtapa(x.t.etapa_id)} · está em ${x.t.percentual}%`)), x.sel)))),
-        form.querySelector(".campo:has([name=etapa_id])"));
-    }
+          h("span", null, h("strong", null, x.t.titulo), h("br"), h("small", null, `${ctx.nomeEtapa(x.t.etapa_id)} · está em ${x.t.percentual}%`)), x.sel)))) : null,
+      h("div", { class: "campo" }, h("label", null, "Resumo"), texto),
+      h("div", { class: "campo" }, h("label", null, "Fotos (opcional)"), fotos),
+      h("div", { class: "acoes" }, btn));
+    trocarSit();
     return form;
   }, { largo: true });
 }

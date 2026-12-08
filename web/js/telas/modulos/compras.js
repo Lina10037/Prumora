@@ -1,6 +1,9 @@
 import { sb, q, rpc, num, moeda, data, dataHora, hoje, enviarImagem, urlsAssinadas } from "../../sb.js";
 import { h, limpar, tabela, selo, modal, formulario, aviso, botao, confirmar } from "../../ui.js";
 import { icone } from "../../icones.js";
+import { FORMAS_COMPRA, nomeFormaCompra, FORMAS_PARCELADAS, FORMAS_A_VISTA } from "../../constantes.js";
+import { botaoLer, lerChaveNF, formatarChave, soNumeros } from "../../codigos.js";
+import { acharPorCodigo } from "./almoxarifado.js";
 
 const ST = {
   solicitado: ["Solicitado", "azul"], cotando: ["Em orçamento", "amarelo"], aprovado: ["Aprovado", "roxo"],
@@ -20,13 +23,20 @@ function ajuste(base, novo, unidade = "") {
 
 export async function render(ctx, el) {
   const obra = ctx.obra.id;
-  const [reqs, itens, fornecedores, recebimentos] = await Promise.all([
-    q(sb.from("requisicoes").select("*, solicitante:usuarios!requisicoes_solicitante_id_fkey(nome_exibicao), comprador:usuarios!requisicoes_comprador_id_fkey(nome_exibicao), fornecedores(nome), requisicao_itens(*, itens(nome, unidade, codigo)), cotacoes(*, fornecedores(nome), cotacao_itens(*))")
+  const fin = ctx.gestor || ctx.financeiro;
+  const [reqs, itens, fornecedores, recebimentos, creditos, parcelas] = await Promise.all([
+    q(sb.from("requisicoes").select("*, solicitante:usuarios!requisicoes_solicitante_id_fkey(nome_exibicao), comprador:usuarios!requisicoes_comprador_id_fkey(nome_exibicao), fornecedores(nome, documento), requisicao_itens(*, itens(nome, unidade, codigo)), cotacoes(*, fornecedores(nome), cotacao_itens(*))")
       .eq("obra_id", obra).order("criado_em", { ascending: false })),
-    q(sb.from("itens").select("id, nome, unidade, codigo, situacao").eq("ativo", true).neq("tipo", "ferramenta").order("nome")),
-    ctx.gestor ? q(sb.from("fornecedores").select("*").order("nome")) : Promise.resolve([]),
+    q(sb.from("itens").select("id, nome, unidade, codigo, situacao, codigos_barras").eq("ativo", true).neq("tipo", "ferramenta").order("nome")),
+    fin ? q(sb.from("fornecedores").select("*").order("nome")) : Promise.resolve([]),
     q(sb.from("recebimentos").select("*, usuarios(nome_exibicao)").eq("obra_id", obra)),
+    fin ? q(sb.from("creditos_fornecedor").select("fornecedor_id, valor")) : Promise.resolve([]),
+    fin ? q(sb.from("parcelas_compra").select("*").eq("obra_id", obra).order("numero")) : Promise.resolve([]),
   ]);
+  const saldos = {};
+  for (const c of creditos) saldos[c.fornecedor_id] = (saldos[c.fornecedor_id] || 0) + Number(c.valor);
+  fornecedores.forEach((f) => { f.saldo_credito = saldos[f.id] || 0; });
+  const parcelasDe = (id) => parcelas.filter((p) => p.requisicao_id === id);
   const notas = await urlsAssinadas("notas", recebimentos.map((r) => r.nota_foto));
   const recDe = (id) => recebimentos.find((r) => r.requisicao_id === id);
   const recarregar = () => render(ctx, el);
@@ -59,7 +69,7 @@ export async function render(ctx, el) {
       return h("button", { type: "button", class: k === segmento ? "ativa" : "", onclick: () => { segmento = k; recarregar(); } },
         g.t, n && k !== "historico" ? h("span", { class: "badge" }, n) : null);
     })),
-    lista.length ? lista.map((r) => cartaoReq(ctx, r, { itens, fornecedores, rec: recDe(r.id), notas, recarregar }))
+    lista.length ? lista.map((r) => cartaoReq(ctx, r, { itens, fornecedores, rec: recDe(r.id), notas, recarregar, parcelas: parcelasDe(r.id) }))
       : h("div", { class: "cartao vazio" }, {
           requisicoes: "Nenhuma requisição aguardando aprovação.",
           aprovadas: "Nenhuma compra aprovada aguardando o pedido ao fornecedor.",
@@ -74,7 +84,7 @@ function fluxo(status) {
   return h("div", { class: "fluxo" }, PASSOS.map(([k, t], i) => h("span", { class: i < idx ? "feito" : i === idx ? "atual" : "" }, t)));
 }
 
-function cartaoReq(ctx, r, { itens, fornecedores, rec, notas, recarregar }) {
+function cartaoReq(ctx, r, { itens, fornecedores, rec, notas, recarregar, parcelas = [] }) {
   const g = ctx.gestor && ctx.pode("compras");
   const podeReceber = ctx.pode("compras") && (r.status === "comprado" ||
     (r.status === "aprovado" && r.modalidade === "profissional" && (ctx.gestor || r.comprador_id === ctx.eu.id)));
@@ -93,6 +103,14 @@ function cartaoReq(ctx, r, { itens, fornecedores, rec, notas, recarregar }) {
         ? [h("strong", null, `${r.comprador?.nome_exibicao || "Profissional"} autorizado a comprar na loja`), r.valor_aprovado && (fin || r.comprador_id === ctx.eu.id) ? ` · limite ${moeda(r.valor_aprovado)}` : ""]
         : [h("strong", null, `Fornecedor: ${r.fornecedores?.nome || "a definir"}`), r.valor_aprovado && fin ? ` · ${moeda(r.valor_aprovado)}` : ""],
         r.previsao_entrega ? ` · entrega prevista ${data(r.previsao_entrega)}` : "")) : null,
+    r.pagamento_forma && (fin || r.comprador_id === ctx.eu.id) ? h("div", { class: "aviso-compra" }, icone("dinheiro"),
+      h("span", null, h("strong", null, `Pagamento: ${nomeFormaCompra(r.pagamento_forma)}`),
+        FORMAS_PARCELADAS.includes(r.pagamento_forma) ? ` em ${r.parcelas}x` : "",
+        fin && r.juros ? ` · juros ${moeda(r.valor_juros)}` : fin && FORMAS_PARCELADAS.includes(r.pagamento_forma) ? " · sem juros" : "",
+        fin && Number(r.credito_usado) > 0 && r.pagamento_forma !== "credito_loja" ? ` · ${moeda(r.credito_usado)} do crédito na loja` : "",
+        fin && parcelas.length && !FORMAS_A_VISTA.includes(r.pagamento_forma)
+          ? ` · ${parcelas.filter((p) => p.pago_em).length} de ${parcelas.length} parcela(s) paga(s)` : "",
+        r.pagamento_obs ? ` · ${r.pagamento_obs}` : "")) : null,
     r.status === "devolvido" ? h("div", { class: "aviso-compra" }, icone("alerta"), h("span", null, h("strong", null, "Compra devolvida ao fornecedor: "), r.devolucao_motivo || "")) : null,
     tabela([
       { t: "Item", v: (l) => l.itens ? [h("code", null, l.itens.codigo), ` ${l.itens.nome}`] : [l.descricao, " ", selo(r.status === "entregue" ? "novo no almoxarifado" : "sem vínculo", "amarelo")] },
@@ -111,7 +129,7 @@ function cartaoReq(ctx, r, { itens, fornecedores, rec, notas, recarregar }) {
     ], r.cotacoes)) : null,
     rec ? h("div", { class: "aviso-compra", style: { background: "var(--verde-claro)", borderColor: "#86efac", color: "#14532d" } }, icone("nota"),
       h("span", null, h("strong", null, `Recebido por ${rec.usuarios?.nome_exibicao} em ${dataHora(rec.recebido_em)}`),
-        ` · NF ${rec.nota_numero || "s/n"}`, rec.valor_nota ? ` · ${moeda(rec.valor_nota)}` : "", " · ",
+        ` · NF ${rec.nota_numero || "s/n"}`, rec.nota_chave ? h("span", { class: "chave-nf", title: "Chave de acesso" }, ` · ${formatarChave(rec.nota_chave)}`) : "", rec.valor_nota ? ` · ${moeda(rec.valor_nota)}` : "", " · ",
         notas[rec.nota_foto] ? h("a", { href: notas[rec.nota_foto], target: "_blank", rel: "noopener" }, "ver nota fiscal") : "nota anexada",
         rec.observacao ? ` · ${rec.observacao}` : "")) : null,
     h("div", { class: "acoes esquerda" },
@@ -121,6 +139,7 @@ function cartaoReq(ctx, r, { itens, fornecedores, rec, notas, recarregar }) {
       (g && ["solicitado", "cotando"].includes(r.status)) || (r.status === "solicitado" && r.solicitante_id === ctx.eu.id)
         ? botao("Editar", () => editarRequisicao(ctx, r, itens, recarregar), "sec") : null,
       g && r.status === "entregue" ? botao("Devolver compra", () => devolverCompra(ctx, r, recarregar), "sec") : null,
+      fin && ["aprovado", "comprado", "entregue"].includes(r.status) ? botao("Pagamento", () => editarPagamento(r, fornecedores, rec, recarregar), "sec") : null,
       g && r.status === "aprovado" && r.modalidade === "fornecedor" ? botao("Registrar compra", () => registrarCompra(r, fornecedores, recarregar)) : null,
       podeReceber ? botao(r.modalidade === "profissional" && r.status === "aprovado" ? "Registrar compra e nota fiscal" : "Receber material",
         () => receber(ctx, r, recarregar), "ouro") : null,
@@ -150,6 +169,14 @@ function novaRequisicao(ctx, itens, recarregar) {
   };
   addLinha();
 
+  const porCodigo = (cod) => {
+    const i = acharPorCodigo(itens, cod);
+    if (!i) return aviso(`Código ${cod} não cadastrado. Escolha o material pelo nome ou descreva.`, "erro");
+    let vazia = [...linhas.children].find((l) => !l.querySelector("[name=item]").value && !l.querySelector("[name=descricao]").value);
+    if (!vazia) { addLinha(); vazia = linhas.lastChild; }
+    vazia.querySelector("[name=item]").value = i.id;
+    vazia.querySelector("[name=qtd]").focus();
+  };
   modal("Nova requisição de compra", (fechar) => {
     const form = formulario([
       { nome: "etapa_id", rotulo: "Etapa / subetapa", tipo: "select", opcoes: [["", "—"], ...ctx.opcoesEtapas()] },
@@ -168,7 +195,8 @@ function novaRequisicao(ctx, itens, recarregar) {
       fechar(); aviso("Requisição enviada ao gestor."); segmento = "requisicoes"; recarregar();
     }, { botao: "Enviar requisição" });
     form.insertBefore(h("div", { class: "campo largo" }, h("label", null, "Itens"), linhas,
-      h("button", { type: "button", class: "sec peq", onclick: addLinha }, "+ Linha")), form.lastChild);
+      h("div", { class: "acoes-linha" }, h("button", { type: "button", class: "sec peq", onclick: addLinha }, "+ Linha"),
+        botaoLer(porCodigo, "Escanear material"))), form.lastChild);
     return form;
   }, { largo: true });
 }
@@ -186,7 +214,7 @@ function aprovar(ctx, r, itens, fornecedores, recarregar, pre = {}) {
     return { l, sel, qa, vu, dif, atualizar };
   });
   const total = h("strong", null, "R$ 0,00");
-  function calcTotal() { total.textContent = moeda(linhas.reduce((s, x) => s + Number(x.qa.value || 0) * Number(x.vu.value || 0), 0)); }
+  function calcTotal() { total.textContent = moeda(linhas.reduce((s, x) => s + Number(x.qa.value || 0) * Number(x.vu.value || 0), 0)); pag?.atualizar(); }
 
   const modalidade = h("select", null, [["fornecedor", "Fornecedor entrega na obra"], ["profissional", "Profissional compra na loja (dinheiro da obra)"]]
     .map(([v, t]) => h("option", { value: v }, t)));
@@ -198,8 +226,11 @@ function aprovar(ctx, r, itens, fornecedores, recarregar, pre = {}) {
   const previsao = h("input", { type: "date" });
   const campoComprador = h("div", { class: "campo" }, h("label", null, "Quem vai comprar"), comprador);
   const campoFornecedor = h("div", { class: "campo" }, h("label", null, "Fornecedor"), fornecedor);
-  const trocar = () => { campoComprador.hidden = modalidade.value !== "profissional"; campoFornecedor.hidden = modalidade.value !== "fornecedor"; };
+  const trocar = () => { campoComprador.hidden = modalidade.value !== "profissional"; campoFornecedor.hidden = modalidade.value !== "fornecedor"; pag.atualizar(); };
   modalidade.addEventListener("change", trocar);
+  const totalNum = () => linhas.reduce((s, x) => s + Number(x.qa.value || 0) * Number(x.vu.value || 0), 0);
+  const pag = blocoPagamento({ total: totalNum, fornecedor: () => fornecedores.find((f) => f.id === fornecedor.value) });
+  fornecedor.addEventListener("change", () => pag.atualizar());
 
   modal("Aprovar orçamento e compra", (fechar) => {
     const btn = h("button", { type: "submit", class: "verde" }, icone("check"), "Aprovar compra");
@@ -208,11 +239,13 @@ function aprovar(ctx, r, itens, fornecedores, recarregar, pre = {}) {
       btn.disabled = true;
       try {
         if (modalidade.value === "profissional" && !comprador.value) throw new Error("Escolha quem vai comprar.");
+        const pagamento = pag.ler();
         await rpc("aprovar_requisicao", {
           p_id: r.id, p_modalidade: modalidade.value,
           p_itens: linhas.map((x) => ({ id: x.l.id, item_id: x.sel.value || null, quantidade_aprovada: Number(x.qa.value), valor_unitario: x.vu.value === "" ? null : Number(x.vu.value) })),
           p_comprador: modalidade.value === "profissional" ? comprador.value : null,
           p_fornecedor: fornecedor.value || null, p_previsao: previsao.value || null, p_cotacao: cotacao.value || null,
+          p_pagamento: pagamento,
         });
         fechar(); aviso(modalidade.value === "profissional" ? "Compra autorizada. O profissional foi avisado." : "Orçamento aprovado. Registre a compra quando fizer o pedido.");
         segmento = modalidade.value === "profissional" ? "entregas" : "aprovadas"; recarregar();
@@ -234,6 +267,7 @@ function aprovar(ctx, r, itens, fornecedores, recarregar, pre = {}) {
         campoComprador, campoFornecedor,
         r.cotacoes.length ? h("div", { class: "campo" }, h("label", null, "Orçamento escolhido"), cotacao) : null,
         h("div", { class: "campo" }, h("label", null, "Entrega / compra prevista"), previsao)),
+      pag.el,
       h("div", { class: "acoes" }, btn));
     linhas.forEach((x) => x.atualizar());
     trocar();
@@ -274,6 +308,21 @@ function receber(ctx, r, recarregar) {
     return { l, esperado, inp, dif, atualizar };
   });
   const numero = h("input", { placeholder: "Número da nota", inputmode: "numeric" });
+  let chave = null;
+  const infoNF = h("div");
+  const lerNF = (texto) => {
+    const nf = lerChaveNF(texto);
+    if (!nf) return aviso("Isso não é o código da nota fiscal. Leia o código de barras grande do DANFE ou o QR Code do cupom.", "erro");
+    chave = nf.chave; numero.value = nf.numero;
+    const docForn = soNumeros(r.fornecedores?.documento);
+    const outroEmitente = docForn.length === 14 && docForn !== nf.cnpj;
+    limpar(infoNF, h("div", { class: "nf-lida" + (!nf.valida || outroEmitente ? " atencao" : "") },
+      h("strong", null, `${nf.modelo} nº ${nf.numero} · série ${nf.serie} · ${nf.uf} · ${nf.mes}`),
+      h("span", null, `Emitente CNPJ ${nf.cnpjFormatado}`),
+      h("span", { class: "chave-nf" }, formatarChave(nf.chave)),
+      !nf.valida ? h("small", null, "⚠ O dígito da chave não confere. Leia de novo para garantir.") : null,
+      outroEmitente ? h("small", null, `⚠ O CNPJ da nota é diferente do fornecedor ${r.fornecedores?.nome}. Confira se é a nota certa.`) : null));
+  };
   const valor = h("input", { type: "number", step: "0.01", min: "0", placeholder: "Valor total da nota (R$)", inputmode: "decimal" });
   const obs = h("textarea", { rows: 2, placeholder: "Observação (ex.: 1 saco rasgado)" });
 
@@ -285,16 +334,26 @@ function receber(ctx, r, recarregar) {
       try {
         if (!arquivo) throw new Error("Tire a foto da nota fiscal antes de confirmar.");
         if (arquivo.size > 10 * 1024 * 1024) throw new Error("A foto passa de 10 MB.");
+        if (chave) {
+          const { data: ja } = await sb.from("recebimentos").select("id").eq("nota_chave", chave).limit(1);
+          if (ja?.length && !(await confirmar("Esta nota fiscal já foi lançada em outro recebimento desta obra. Lançar de novo?", { ok: "Lançar mesmo assim" }))) {
+            btn.disabled = false; btn.replaceChildren(icone("check"), "Confirmar recebimento"); return;
+          }
+        }
         const caminho = await enviarImagem("notas", `${ctx.obra.id}/${hoje().slice(0, 7)}`, arquivo);
         await rpc("receber_requisicao", {
           p_id: r.id, p_nota_foto: caminho,
           p_itens: linhas.map((x) => ({ id: x.l.id, quantidade: Number(x.inp.value) })),
           p_nota_numero: numero.value || null, p_valor_nota: valor.value === "" ? null : Number(valor.value), p_obs: obs.value || null,
+          p_nota_chave: chave,
         });
         fechar(); aviso("Material recebido e lançado no almoxarifado."); segmento = "historico"; recarregar();
       } catch (e) { aviso(e.message, "erro"); btn.disabled = false; btn.replaceChildren(icone("check"), "Confirmar recebimento"); }
     } },
       rotuloFoto, preview,
+      h("div", { class: "acoes-linha" }, botaoLer(lerNF, "Ler código da nota fiscal",
+        { titulo: "Código da nota fiscal", dica: "Leia o código de barras grande do DANFE (NF-e) ou o QR Code do cupom (NFC-e). Preenche o número e confere o fornecedor." })),
+      infoNF,
       h("div", { class: "form" },
         h("div", { class: "campo" }, h("label", null, "Número da nota"), numero),
         h("div", { class: "campo" }, h("label", null, "Valor total da nota"), valor)),
@@ -438,13 +497,16 @@ function devolverCompra(ctx, r, recarregar) {
   const acao = h("select", null, h("option", { value: "refazer" }, "Corrigir: gerar nova requisição igual (comprar de novo do mesmo ou de outro)"),
     h("option", { value: "cancelar" }, "Cancelar: desisti / pedi estorno, não quero mais"));
   const motivo = h("textarea", { rows: 2, placeholder: "Ex.: veio cimento errado, saco rasgado…", required: true });
+  const reembolso = h("select", null, h("option", { value: "dinheiro" }, "A loja devolveu o dinheiro / estornou"),
+    r.fornecedor_id ? h("option", { value: "credito_loja" }, `Ficou como crédito na loja (${r.fornecedores?.nome})`) : null,
+    h("option", { value: "nenhum" }, "Não teve reembolso (troca direta)"));
   modal("Devolver compra ao fornecedor", (fechar) => {
     const btn = h("button", { type: "submit", class: "perigo" }, "Confirmar devolução");
     return h("form", { class: "pilha", onsubmit: async (e) => {
       e.preventDefault();
       try {
         btn.disabled = true;
-        const nova = await rpc("devolver_compra", { p_id: r.id, p_itens: linhas.map((x) => ({ id: x.l.id, quantidade: Number(x.q.value || 0) })), p_motivo: motivo.value, p_acao: acao.value });
+        const nova = await rpc("devolver_compra", { p_id: r.id, p_itens: linhas.map((x) => ({ id: x.l.id, quantidade: Number(x.q.value || 0) })), p_motivo: motivo.value, p_acao: acao.value, p_reembolso: reembolso.value });
         fechar(); aviso(nova ? "Devolvido. Uma nova requisição igual foi criada em Requisições." : "Compra cancelada e material baixado do estoque.");
         segmento = nova ? "requisicoes" : "historico"; recarregar();
       } catch (err) { aviso(err.message, "erro"); btn.disabled = false; }
@@ -452,7 +514,74 @@ function devolverCompra(ctx, r, recarregar) {
       h("p", { class: "dica" }, "O material devolvido sai do estoque e o custo é estornado do financeiro."),
       linhas.map((x) => h("div", { class: "linha" }, h("span", null, `${x.l.itens?.nome} (recebido ${num(x.l.quantidade_recebida, 3)})`), x.q)),
       h("div", { class: "campo" }, h("label", null, "O que fazer"), acao),
+      h("div", { class: "campo" }, h("label", null, "E o valor?"), reembolso,
+        h("small", null, "Crédito na loja fica guardado no fornecedor e pode ser usado nas próximas compras.")),
       h("div", { class: "campo" }, h("label", null, "Motivo"), motivo),
       h("div", { class: "acoes" }, btn));
+  }, { largo: true });
+}
+
+// ---------- forma de pagamento da compra ----------
+function blocoPagamento({ total, fornecedor, atual = null }) {
+  const sel = (opcoes, valor) => h("select", null, opcoes.map(([v, t]) => h("option", { value: v, selected: String(v) === String(valor ?? "") }, t)));
+  const forma = sel([["", "Escolha…"], ...FORMAS_COMPRA], atual?.pagamento_forma);
+  const parcelas = sel(Array.from({ length: 24 }, (_, i) => [i + 1, `${i + 1}x`]), atual?.parcelas || 1);
+  const juros = sel([["0", "Sem juros"], ["1", "Com juros"]], atual?.juros ? "1" : "0");
+  const valorJuros = h("input", { type: "number", step: "0.01", min: "0", value: atual?.juros ? atual.valor_juros : "", placeholder: "R$ dos juros", inputmode: "decimal" });
+  const venc = h("input", { type: "date", value: atual?.primeiro_vencimento || "" });
+  const usarCred = h("input", { type: "number", step: "0.01", min: "0", value: Number(atual?.credito_usado) > 0 && atual.pagamento_forma !== "credito_loja" ? atual.credito_usado : "", placeholder: "R$ do crédito", inputmode: "decimal" });
+  const obs = h("input", { value: atual?.pagamento_obs || "", placeholder: "Ex.: cartão da empresa final 4417" });
+  const prev = h("p", { class: "parcelas-prev" });
+  const c = (rot, ctrl, extra) => h("div", { class: "campo" }, h("label", null, rot), ctrl, extra || null);
+  const cParc = c("Parcelas", parcelas), cJuros = c("Juros", juros), cVJ = c("Valor dos juros (R$)", valorJuros);
+  const cVenc = c("1º vencimento", venc), cCred = c("Usar crédito na loja (R$)", usarCred, h("small"));
+  const atualizar = () => {
+    const f = forma.value, forn = fornecedor?.(), saldo = Number(forn?.saldo_credito || 0);
+    cParc.hidden = !FORMAS_PARCELADAS.includes(f);
+    cJuros.hidden = !(FORMAS_PARCELADAS.includes(f) || f === "fiado");
+    cVJ.hidden = cJuros.hidden || juros.value !== "1";
+    cVenc.hidden = !(FORMAS_PARCELADAS.includes(f) || f === "fiado");
+    cVenc.querySelector("label").textContent = f === "fiado" ? "Combinado pagar até (opcional)" : f === "credito" ? "Vencimento da fatura" : "1º vencimento";
+    cCred.hidden = !(saldo > 0 && f && f !== "credito_loja");
+    cCred.querySelector("small").textContent = `Saldo em ${forn?.nome || "loja"}: ${moeda(saldo)}`;
+    const base = Number(total?.() || 0) + (cVJ.hidden ? 0 : Number(valorJuros.value || 0)) - (cCred.hidden ? 0 : Number(usarCred.value || 0));
+    const n = cParc.hidden ? 1 : Number(parcelas.value);
+    prev.textContent = !f ? "" : f === "credito_loja" ? `Paga com o crédito na loja (saldo ${moeda(saldo)}).`
+      : FORMAS_A_VISTA.includes(f) ? `À vista: ${moeda(base)}. Já entra como pago.`
+      : f === "fiado" ? `Fica devendo ${moeda(base)} para o fornecedor (aparece em Contas a pagar).`
+      : `${n}x de ${moeda(base / n)}${!cVJ.hidden && Number(valorJuros.value) > 0 ? ` (com ${moeda(valorJuros.value)} de juros)` : ""}.`;
+  };
+  [forma, parcelas, juros, valorJuros, usarCred].forEach((e) => e.addEventListener(e.tagName === "SELECT" ? "change" : "input", atualizar));
+  const el = h("fieldset", null, h("legend", null, "Forma de pagamento *"),
+    h("div", { class: "form" }, c("Como vai pagar", forma), cParc, cJuros, cVJ, cVenc, cCred, c("Observação do pagamento", obs)), prev);
+  atualizar();
+  return {
+    el, atualizar,
+    ler() {
+      if (!forma.value) throw new Error("Escolha a forma de pagamento (Pix, dinheiro, cartão, boleto, fiado…).");
+      if (!cVJ.hidden && !(Number(valorJuros.value) > 0)) throw new Error("Informe quanto foi de juros (R$).");
+      return { forma: forma.value, parcelas: cParc.hidden ? 1 : Number(parcelas.value), juros: !cVJ.hidden, valor_juros: cVJ.hidden ? 0 : Number(valorJuros.value || 0),
+        primeiro_vencimento: cVenc.hidden ? null : venc.value || null, credito_usado: cCred.hidden ? 0 : Number(usarCred.value || 0), obs: obs.value || null };
+    },
+  };
+}
+
+function editarPagamento(r, fornecedores, rec, recarregar) {
+  const forn = fornecedores.find((f) => f.id === r.fornecedor_id);
+  if (forn && r.pagamento_forma && Number(r.credito_usado) > 0) forn.saldo_credito_edicao = Number(forn.saldo_credito) + Number(r.credito_usado);
+  const pag = blocoPagamento({ total: () => Number(rec?.valor_nota || r.valor_aprovado || 0), atual: r,
+    fornecedor: () => forn ? { ...forn, saldo_credito: forn.saldo_credito_edicao ?? forn.saldo_credito } : null });
+  modal("Forma de pagamento da compra", (fechar) => {
+    const btn = h("button", { type: "submit" }, "Salvar pagamento");
+    return h("form", { class: "pilha", onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        btn.disabled = true;
+        await rpc("definir_pagamento_compra", { p_id: r.id, p_pagamento: pag.ler() });
+        fechar(); aviso("Pagamento atualizado. As parcelas foram refeitas."); recarregar();
+      } catch (err) { aviso(err.message, "erro"); btn.disabled = false; }
+    } },
+      h("p", { class: "dica" }, `Valor da compra: ${moeda(rec?.valor_nota || r.valor_aprovado || 0)}${rec?.valor_nota ? " (pela nota fiscal)" : ""}. Depois que uma parcela é paga, a forma não muda mais.`),
+      pag.el, h("div", { class: "acoes" }, btn));
   }, { largo: true });
 }

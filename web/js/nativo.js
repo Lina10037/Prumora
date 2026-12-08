@@ -13,7 +13,7 @@ export function iniciarNativo() {
 
   // Botão voltar do Android: fecha a janela aberta, volta uma tela ou sai do app
   App?.addListener?.("backButton", () => {
-    const modal = document.querySelector(".modal-fundo");
+    const modal = [...document.querySelectorAll(".modal-fundo, .os-fundo")].pop();
     if (modal) { modal.remove(); return; }
     const h = location.hash;
     if (!h || h === "#/inicio" || h === "#/entrar") App.exitApp();

@@ -1,4 +1,4 @@
-import { sb, q, moeda, data } from "../../sb.js";
+import { sb, q, rpc, moeda, data, dataHora } from "../../sb.js";
 import { h, limpar, cartao, tabela, selo, modal, formulario, aviso, botao, confirmar } from "../../ui.js";
 import { icone } from "../../icones.js";
 
@@ -6,11 +6,13 @@ const FRETE = [["gratis", "Frete grátis"], ["valor", "Taxa fixa (R$)"], ["perce
 const freteTxt = (f) => f.frete_tipo === "valor" ? `Frete ${moeda(f.frete_valor)}` : f.frete_tipo === "percentual" ? `Frete ${String(f.frete_valor).replace(".", ",")}%` : "Frete grátis";
 
 export async function render(ctx, el) {
-  const [fornecedores, precos, itens] = await Promise.all([
+  const [fornecedores, precos, itens, creditos] = await Promise.all([
     q(sb.from("fornecedores").select("*").order("nome")),
     q(sb.from("precos_fornecedor").select("*, itens(nome, codigo, unidade)").order("criado_em", { ascending: false }).limit(1000)),
     q(sb.from("itens").select("id, nome, codigo, unidade").eq("ativo", true).neq("tipo", "ferramenta").order("nome")),
+    q(sb.from("creditos_fornecedor").select("*").order("criado_em", { ascending: false })).catch(() => []),
   ]);
+  const saldoDe = (fid) => creditos.filter((c) => c.fornecedor_id === fid).reduce((t, c) => t + Number(c.valor), 0);
   const recarregar = () => render(ctx, el);
   // último preço de cada material por fornecedor
   const ultimos = {};
@@ -36,7 +38,8 @@ export async function render(ctx, el) {
           f.email ? [h("dt", null, "E-mail"), h("dd", null, f.email)] : null,
           f.documento ? [h("dt", null, "CNPJ/CPF"), h("dd", null, f.documento)] : null,
           f.cidade || f.endereco ? [h("dt", null, "Endereço"), h("dd", null, [f.endereco, f.cidade].filter(Boolean).join(" · "))] : null,
-          f.prazo_dias ? [h("dt", null, "Prazo"), h("dd", null, `${f.prazo_dias} dia(s)`)] : null),
+          f.prazo_dias ? [h("dt", null, "Prazo"), h("dd", null, `${f.prazo_dias} dia(s)`)] : null,
+          saldoDe(f.id) ? [h("dt", null, "Crédito na loja"), h("dd", null, h("strong", { class: "positivo" }, moeda(saldoDe(f.id))))] : null),
         h("h3", null, `Preços (${ps.length})`),
         ps.length ? tabela([
           { t: "Material", v: (p) => [h("code", null, p.itens.codigo), ` ${p.itens.nome}`] },
@@ -45,7 +48,8 @@ export async function render(ctx, el) {
         ], ps.slice(0, 8)) : h("p", { class: "dica" }, "Sem preços ainda."),
         h("div", { class: "acoes-linha" },
           botao("Editar", () => editar(f, recarregar), "sec peq"),
-          botao("+ Preço", () => novoPreco(f, itens, recarregar), "sec peq")));
+          botao("+ Preço", () => novoPreco(f, itens, recarregar), "sec peq"),
+          botao("Crédito na loja", () => credito(f, creditos.filter((c) => c.fornecedor_id === f.id), saldoDe(f.id), recarregar), "fantasma peq")));
     })) : h("div", { class: "cartao vazio" }, "Nenhum fornecedor cadastrado."));
 }
 
@@ -86,4 +90,25 @@ function novoPreco(f, itens, recarregar) {
     await q(sb.from("precos_fornecedor").insert({ ...v, fornecedor_id: f.id, origem: "manual" }));
     fechar(); aviso("Preço atualizado."); recarregar();
   }));
+}
+
+const TIPO_CRED = { devolucao: "Devolução", uso: "Usado em compra", ajuste: "Ajuste" };
+function credito(f, movs, saldo, recarregar) {
+  modal(`Crédito na loja · ${f.nome}`, (fechar) => [
+    h("p", null, "Saldo: ", h("strong", null, moeda(saldo))),
+    h("p", { class: "dica" }, "Entra sozinho quando você devolve uma compra e a loja deixa como crédito. Sai quando usa o crédito no pagamento de uma compra."),
+    tabela([
+      { t: "Quando", v: (c) => dataHora(c.criado_em) }, { t: "Tipo", v: (c) => TIPO_CRED[c.tipo] },
+      { t: "Descrição", v: (c) => c.descricao || "" },
+      { t: "Valor", v: (c) => h("strong", { class: c.valor > 0 ? "positivo" : "" }, moeda(c.valor)), classe: "num" },
+    ], movs, { vazio: "Sem movimentos de crédito." }),
+    h("h3", null, "Ajustar à mão"),
+    formulario([
+      { nome: "valor", rotulo: "Valor (R$) — negativo para tirar", tipo: "number", passo: "0.01", obrigatorio: true },
+      { nome: "descricao", rotulo: "Motivo", obrigatorio: true, placeholder: "Vale-troca recebido na loja" },
+    ], async (v) => {
+      await rpc("ajustar_credito", { p_fornecedor: f.id, p_valor: v.valor, p_descricao: v.descricao });
+      fechar(); aviso("Crédito ajustado."); recarregar();
+    }, { botao: "Lançar ajuste" }),
+  ], { largo: true });
 }

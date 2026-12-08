@@ -54,7 +54,7 @@ export async function render(ctx, el) {
     return h("div", { class: "empreitada" },
       es.map((x) => h("div", { class: "linha" },
         h("span", null, icone("financeiro", { tam: 16 }), ` Empreitada: ${ctx.nomePessoa(x.profissional_id)} · ${moeda(x.valor)}`, x.descricao ? ` · ${x.descricao}` : ""),
-        h("span", { class: "acoes-linha" }, selo(x.status === "aberta" ? "Em aberto" : x.status === "concluida" ? "Concluída" : "Paga", x.status === "paga" ? "verde" : "amarelo"),
+        h("span", { class: "acoes-linha" }, selo({ proposta: "Aguardando aceite", aberta: "Em aberto", concluida: "Concluída", paga: "Paga", recusada: "Recusada" }[x.status] || x.status, x.status === "paga" ? "verde" : x.status === "recusada" ? "vermelho" : x.status === "proposta" ? "azul" : "amarelo"),
           botao("Editar", () => editarEmpreitada(ctx, e, x, recarregar), "fantasma peq")))),
       botao("+ Empreitada nesta " + (e.parent_id ? "subetapa" : "etapa"), () => editarEmpreitada(ctx, e, null, recarregar), "fantasma peq"));
   };
@@ -208,7 +208,7 @@ function editarTarefa(ctx, etapaId, t, recarregar) {
 
 function editarEmpreitada(ctx, etapa, x, recarregar) {
   modal(x ? "Editar empreitada" : `Empreitada: ${etapa.nome}`, (fechar) => [
-    h("p", { class: "dica" }, "Os dias trabalhados nesta etapa não contam diária para este profissional. O valor não aparece para ele."),
+    h("p", { class: "dica" }, "Os dias nesta etapa não contam diária para este profissional. Autônomo recebe como proposta e precisa aceitar; ele vê só os valores dele."),
     formulario([
       { nome: "profissional_id", rotulo: "Profissional", tipo: "select", obrigatorio: true, valor: x?.profissional_id,
         opcoes: [["", "Escolha…"], ...ctx.profissionais.map((m) => [m.usuario_id, m.usuarios.nome_exibicao])] },

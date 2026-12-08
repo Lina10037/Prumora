@@ -27,3 +27,22 @@ export const nomeCat = (k) => [...CATEGORIAS_DESPESA, ...CATEGORIAS_RECEITA].fin
 export const COBRANCA = [["diaria", "Por dia"], ["semanal", "Por semana"], ["mensal", "Por mês"], ["fixo", "Valor fixo"]];
 export const CATEGORIAS_MATERIAL = ["Cimento e argamassa", "Areia, pedra e agregados", "Ferragem e aço", "Blocos e tijolos", "Elétrica",
   "Hidráulica", "Acabamento e revestimento", "Pintura", "Madeira", "Fixação (pregos, parafusos)", "Impermeabilização", "EPI", "Acessórios de ferramentas", "Outros"];
+
+export const FORMAS_COMPRA = [
+  ["pix", "Pix (à vista)"], ["dinheiro", "Dinheiro (à vista)"], ["debito", "Cartão de débito"], ["transferencia", "Transferência (à vista)"],
+  ["credito", "Cartão de crédito"], ["boleto", "Boleto"], ["fiado", "Fiado (paga depois)"], ["crediario", "Crediário do fornecedor"],
+  ["credito_loja", "Crédito na loja (devolução)"],
+];
+export const nomeFormaCompra = (k) => FORMAS_COMPRA.find((f) => f[0] === k)?.[1] || "—";
+export const FORMAS_PARCELADAS = ["credito", "boleto", "crediario"];
+export const FORMAS_A_VISTA = ["pix", "dinheiro", "debito", "transferencia"];
+
+export const SITUACAO_PRESENCA = [["presente", "Veio"], ["faltou", "Faltou"], ["folga", "Não era dia"]];
+export const MOTIVOS_FALTA = [["doente", "Doente"], ["atestado", "Atestado"], ["sem_aviso", "Faltou sem avisar"], ["pessoal", "Problema pessoal"],
+  ["dispensado", "Dispensado"], ["chuva", "Chuva"], ["outro", "Outro"]];
+export const nomeMotivoFalta = (k) => MOTIVOS_FALTA.find((m) => m[0] === k)?.[1] || k;
+export const CLIMAS = [["sol", "☀️ Sol"], ["nublado", "☁️ Nublado"], ["chuva", "🌧️ Chuva"], ["garoa", "🌦️ Garoa"]];
+
+export const PREFERENCIAS_PAG = [["pix", "Pix"], ["dinheiro", "Dinheiro em mãos"], ["transferencia", "Transferência bancária"]];
+export const TIPOS_PIX = [["cpf", "CPF"], ["cnpj", "CNPJ"], ["telefone", "Celular"], ["email", "E-mail"], ["aleatoria", "Chave aleatória"]];
+export const unidadeForma = (f) => ({ diaria: "por dia", semanal: "por semana", mensal: "por mês", empreitada: "pela empreitada" }[f] || "");

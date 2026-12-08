@@ -2,6 +2,7 @@ import { rpc, moeda, num, data, dataHora } from "../../sb.js";
 import { h, limpar, barra, selo, tabela, kpi, cartao } from "../../ui.js";
 import { icone } from "../../icones.js";
 import { rosca, barrasH, evolucao, CORES } from "../../graficos.js";
+import { secaoGanhos } from "../ganhos.js";
 
 export async function render(ctx, el) {
   const r = await rpc("resumo_obra", { p_obra: ctx.obra.id });
@@ -58,7 +59,8 @@ export async function render(ctx, el) {
         kpi("Minhas tarefas", String(p.minhas_tarefas), "em aberto", "azul"),
         kpi("Para receber", String(p.entregas_previstas), "compras / entregas", "verde"),
         kpi("Ferramentas comigo", String(p.ferramentas_emprestadas), null)),
-      h("div", { class: "duas largura-7-5" }, h("div", { class: "pilha" }, etapas, alertas), h("div", { class: "pilha" }, pendencias, local)));
+      h("div", { class: "duas largura-7-5" }, h("div", { class: "pilha" }, etapas, alertas), h("div", { class: "pilha" }, pendencias, local)),
+      await secaoGanhos(() => render(ctx, el), { obraId: ctx.obra.id }).catch(() => null));
   }
 
   // ---------- painel do gestor: custos ----------

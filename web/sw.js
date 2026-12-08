@@ -1,7 +1,7 @@
 // Service worker do Prumora: guarda só os arquivos do app (telas, estilos, ícones)
 // para abrir rápido e mostrar o aviso de "sem conexão". Os DADOS nunca são
 // guardados aqui: tudo vem sempre do servidor (Supabase).
-const VERSAO = "prumora-v7";
+const VERSAO = "prumora-v8";
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(VERSAO).then((c) => c.addAll(["./", "./index.html", "./css/app.css", "./manifest.webmanifest",
