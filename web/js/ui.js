@@ -124,12 +124,13 @@ function lerForm(form, campos) {
 
 // ---- tabela ----
 // colunas: [{ t: "Título", v: (linha) => conteúdo, classe }]
-export function tabela(colunas, linhas, { vazio = "Nada por aqui ainda." } = {}) {
+export function tabela(colunas, linhas, { vazio = "Nada por aqui ainda.", classe = "responsiva", rodape = null } = {}) {
   if (!linhas || linhas.length === 0) return h("p", { class: "vazio" }, vazio);
   return h("div", { class: "tabela-rolagem" },
-    h("table", null,
+    h("table", { class: classe },
       h("thead", null, h("tr", null, colunas.map((c) => h("th", { class: c.classe }, c.t)))),
-      h("tbody", null, linhas.map((l) => h("tr", null, colunas.map((c) => h("td", { class: c.classe, "data-t": c.t }, h("span", { class: "celula" }, c.v(l)))))))));
+      h("tbody", null, linhas.map((l) => h("tr", null, colunas.map((c) => h("td", { class: c.classe, "data-t": c.t }, h("span", { class: "celula" }, c.v(l))))))),
+      rodape ? h("tfoot", null, h("tr", null, rodape.map((c, i) => h("td", { class: colunas[i]?.classe, "data-t": colunas[i]?.t ?? "" }, h("span", { class: "celula" }, c))))) : null));
 }
 
 export const barra = (pct) =>
@@ -140,6 +141,18 @@ export const selo = (texto, tipo = "") => h("span", { class: `selo ${tipo}` }, t
 export function secao(titulo, ...conteudo) {
   return h("section", { class: "cartao" }, titulo ? h("h2", null, titulo) : null, ...conteudo);
 }
+
+/** Cartão com título e ações à direita */
+export function cartao(titulo, acoes, ...conteudo) {
+  return h("section", { class: "cartao" },
+    h("div", { class: "cartao-topo" }, h("h2", null, titulo), acoes ? h("div", { class: "acoes-linha" }, acoes) : null),
+    ...conteudo);
+}
+
+export const kpi = (rotulo, valor, sub, cor = "") =>
+  h("div", { class: `kpi ${cor}` }, h("small", null, rotulo), h("strong", null, valor), sub ? h("span", { class: "sub" }, sub) : null);
+
+export const iniciais = (nome) => (nome || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join("").toUpperCase();
 
 export const carregando = () => h("p", { class: "carregando" }, "Carregando…");
 

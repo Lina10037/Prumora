@@ -16,10 +16,10 @@ export function telaEntrar(app) {
   };
   for (const [k, t] of abas) nav.append(h("button", { type: "button", "data-k": k, onclick: () => mostrar(k) }, t));
 
-  limpar(app, h("div", { class: "entrada" },
-    h("div", { class: "logo-grande" }, h("span", { class: "prumo" }), "Prumora"),
-    h("p", { class: "slogan" }, "A obra no prumo, em tempo real."),
-    h("section", { class: "cartao" }, nav, corpo)));
+  limpar(app, h("div", { class: "entrada-fundo" }, h("div", { class: "entrada" },
+    h("div", { class: "logo-grande" }, h("img", { src: "icones/icone-192.png", alt: "" }), "Prumora"),
+    h("p", { class: "slogan" }, "Gestão de obra: etapas, equipe, compras e custos em tempo real."),
+    h("section", { class: "cartao" }, nav, corpo))));
   mostrar("entrar");
 }
 

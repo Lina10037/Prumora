@@ -1,5 +1,7 @@
 import { sb, q } from "./sb.js";
-import { h, limpar, erro, aviso } from "./ui.js";
+import { h, limpar, erro, aviso, iniciais } from "./ui.js";
+import { icone } from "./icones.js";
+import { lateralGeral, esconderLateral, definirTitulo } from "./layout.js";
 import { telaEntrar, telaTrocarSenha } from "./telas/entrar.js";
 import { telaInicio } from "./telas/inicio.js";
 import { telaConta } from "./telas/conta.js";
@@ -32,6 +34,7 @@ export async function rotear() {
   try {
     if (!estado.sessao) {
       topo.hidden = true;
+      esconderLateral();
       if (rota !== "entrar") { location.hash = "#/entrar"; return; }
       return telaEntrar(app);
     }
@@ -39,8 +42,13 @@ export async function rotear() {
       location.hash = "#/trocar-senha"; return;
     }
     topo.hidden = false;
-    document.getElementById("link-conta").textContent = estado.eu?.nome_exibicao?.split(" ")[0] || "Conta";
+    document.getElementById("avatar").textContent = iniciais(estado.eu?.nome_exibicao);
     window.scrollTo(0, 0);
+    if (rota !== "obra") {
+      lateralGeral(rota === "entrar" ? "inicio" : rota, estado.naoLidas);
+      definirTitulo({ conta: "Minha conta", notificacoes: "Notificações", "trocar-senha": "Nova senha" }[rota] ||
+        (estado.eu?.perfil === "gestor" ? "Minhas obras" : "Minhas obras e convites"));
+    }
     switch (rota) {
       case "entrar": location.hash = "#/inicio"; return;
       case "trocar-senha": return telaTrocarSenha(app);
@@ -65,6 +73,8 @@ export async function atualizarContador() {
   const el = document.getElementById("contador-sino");
   el.hidden = estado.naoLidas === 0;
   el.textContent = estado.naoLidas > 99 ? "99+" : String(estado.naoLidas);
+  const badge = document.querySelector('#lateral a[href="#/notificacoes"] .badge');
+  if (badge) badge.textContent = estado.naoLidas || "";
 }
 
 function iniciarNotificacoes() {
@@ -105,6 +115,7 @@ if ("serviceWorker" in navigator && !ehAppAndroid() && location.protocol === "ht
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
 iniciarNativo();
+document.getElementById("ico-sino").append(icone("sino", { tam: 22 }));
 
 (async () => {
   try { await carregarEu(); } catch (e) { erro(e); await sb.auth.signOut(); }

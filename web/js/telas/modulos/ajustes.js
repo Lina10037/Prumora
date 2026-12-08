@@ -1,4 +1,4 @@
-import { sb, q, rpc, moeda, data, dataHora, hoje } from "../../sb.js";
+import { sb, q, rpc, moeda, data, dataHora, hoje, enviarImagem } from "../../sb.js";
 import { h, limpar, secao, tabela, modal, formulario, aviso, botao, confirmar, selo } from "../../ui.js";
 import { irPara } from "../../app.js";
 
@@ -20,20 +20,44 @@ export async function render(ctx, el) {
   const nome = (id) => id ? ctx.membros.find((m) => m.usuario_id === id)?.usuarios.nome_exibicao : "Todos";
 
   limpar(el,
+    secao("Foto de capa",
+      h("div", { class: "obra-heroi", style: { gridTemplateColumns: "1fr", marginBottom: ".6rem" } },
+        h("div", { class: "capa", style: ctx.capaUrl ? { backgroundImage: `url("${ctx.capaUrl}")`, minHeight: "180px" } : { minHeight: "120px" } },
+          ctx.capaUrl ? null : h("span", null, "Sem foto"))),
+      fin ? null : h("label", { class: "botao-foto" },
+        h("input", { type: "file", accept: "image/*", onchange: async (ev) => {
+          const arq = ev.target.files[0]; if (!arq) return;
+          try {
+            aviso("Enviando foto…", "info");
+            const caminho = await enviarImagem("fotos", `${o.id}/capa`, arq);
+            await q(sb.from("obras").update({ foto_capa: caminho }).eq("id", o.id));
+            aviso("Foto de capa atualizada."); recarregar();
+          } catch (e) { aviso(e.message, "erro"); }
+        } }),
+        "Escolher foto da obra", h("small", null, "Aparece no painel, na lista de obras e no menu"))),
+
     secao("Dados da obra", fin ? h("dl", { class: "dados" },
         h("dt", null, "Orçamento"), h("dd", null, moeda(o.orcamento_total)),
         h("dt", null, "Período"), h("dd", null, `${data(o.data_inicio)} a ${data(o.data_fim)}`),
         h("dt", null, "Finalizada em"), h("dd", null, dataHora(o.finalizada_em)))
       : formulario([
         { nome: "nome", rotulo: "Nome", obrigatorio: true, valor: o.nome },
-        { nome: "endereco", rotulo: "Endereço", valor: o.endereco },
-        { nome: "orcamento_total", rotulo: "Orçamento total (R$)", tipo: "number", passo: "0.01", min: 0, valor: o.orcamento_total },
-        { nome: "data_inicio", rotulo: "Início", tipo: "date", valor: o.data_inicio },
-        { nome: "data_fim", rotulo: "Término previsto", tipo: "date", valor: o.data_fim },
         { nome: "status", rotulo: "Situação", tipo: "select", valor: o.status,
           opcoes: [["planejamento", "Planejamento"], ["em_andamento", "Em andamento"]] },
+        { nome: "endereco", rotulo: "Endereço", valor: o.endereco },
+        { nome: "cidade", rotulo: "Cidade / UF", valor: o.cidade },
+        { nome: "proprietario", rotulo: "Proprietário / cliente", valor: o.proprietario },
+        { nome: "telefone", rotulo: "Telefone", tipo: "tel", valor: o.telefone },
+        { nome: "area_m2", rotulo: "Área construída (m²)", tipo: "number", passo: "0.01", min: 0, valor: o.area_m2 },
+        { nome: "data_inicio", rotulo: "Início", tipo: "date", valor: o.data_inicio },
+        { nome: "data_fim", rotulo: "Término previsto", tipo: "date", valor: o.data_fim },
+        { nome: "orc_mao_obra", rotulo: "Orçamento mão de obra (R$)", tipo: "number", passo: "0.01", min: 0, valor: o.orc_mao_obra },
+        { nome: "orc_material", rotulo: "Orçamento material (R$)", tipo: "number", passo: "0.01", min: 0, valor: o.orc_material },
+        { nome: "orc_equipamentos", rotulo: "Orçamento equipamentos e energia (R$)", tipo: "number", passo: "0.01", min: 0, valor: o.orc_equipamentos },
+        { nome: "orc_outros", rotulo: "Orçamento outros (R$)", tipo: "number", passo: "0.01", min: 0, valor: o.orc_outros },
       ], async (v) => {
-        await q(sb.from("obras").update({ ...v, orcamento_total: v.orcamento_total || 0 }).eq("id", o.id));
+        for (const k of ["orc_mao_obra", "orc_material", "orc_equipamentos", "orc_outros"]) v[k] = v[k] || 0;
+        await q(sb.from("obras").update(v).eq("id", o.id));
         aviso("Obra atualizada."); recarregar();
       })),
 

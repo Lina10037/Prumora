@@ -1,24 +1,26 @@
-import { sb, q, rpc, dataHora } from "../sb.js";
+import { sb, q, rpc, dataHora, urlsAssinadas } from "../sb.js";
 import { h, limpar, carregando, selo } from "../ui.js";
+import { icone } from "../icones.js";
 import { estado } from "../app.js";
 import { STATUS_OBRA } from "./inicio.js";
+import { lateralObra, definirTitulo } from "../layout.js";
 
 const MODULOS = {
-  painel:       { t: "Painel",        m: () => import("./modulos/painel.js") },
-  cronograma:   { t: "Cronograma",    m: () => import("./modulos/cronograma.js") },
-  equipe:       { t: "Equipe",        m: () => import("./modulos/equipe.js"),       gestor: true },
-  almoxarifado: { t: "Almoxarifado",  m: () => import("./modulos/almoxarifado.js") },
-  compras:      { t: "Compras",       m: () => import("./modulos/compras.js") },
-  ferramentas:  { t: "Ferramentas",   m: () => import("./modulos/ferramentas.js") },
-  diario:       { t: "Diário",        m: () => import("./modulos/diario.js") },
-  financeiro:   { t: "Financeiro",    m: () => import("./modulos/financeiro.js") },
-  auditoria:    { t: "Auditoria",     m: () => import("./modulos/auditoria.js"),    gestor: true },
-  ajustes:      { t: "Ajustes",       m: () => import("./modulos/ajustes.js"),      gestor: true },
+  painel:       { t: "Visão geral",       i: "painel",       m: () => import("./modulos/painel.js") },
+  cronograma:   { t: "Etapas e tarefas",  i: "cronograma",   m: () => import("./modulos/cronograma.js") },
+  compras:      { t: "Compras",           i: "compras",      m: () => import("./modulos/compras.js") },
+  almoxarifado: { t: "Almoxarifado",      i: "almoxarifado", m: () => import("./modulos/almoxarifado.js") },
+  equipe:       { t: "Equipe",            i: "equipe",       m: () => import("./modulos/equipe.js"),       gestor: true },
+  ferramentas:  { t: "Ferramentas",       i: "ferramentas",  m: () => import("./modulos/ferramentas.js") },
+  diario:       { t: "Diário e fotos",    i: "diario",       m: () => import("./modulos/diario.js") },
+  financeiro:   { t: "Financeiro",        i: "financeiro",   m: () => import("./modulos/financeiro.js") },
+  auditoria:    { t: "Auditoria",         i: "auditoria",    m: () => import("./modulos/auditoria.js"),    gestor: true },
+  ajustes:      { t: "Dados da obra",     i: "ajustes",      m: () => import("./modulos/ajustes.js"),      gestor: true },
 };
 
 // ---- tempo real: quando alguém muda algo nesta obra, a tela atual se atualiza ----
 let canal = null, canalObra = null, renderAtual = null, timer = null;
-const TABELAS_AO_VIVO = ["plugs", "retiradas", "requisicoes", "emprestimos", "diario", "tarefas", "etapas", "estoque_saldos", "obra_membros"];
+const TABELAS_AO_VIVO = ["plugs", "retiradas", "requisicoes", "recebimentos", "emprestimos", "diario", "tarefas", "etapas", "estoque_saldos", "obra_membros"];
 
 export function sairDaObra() {
   if (canal) { sb.removeChannel(canal); canal = null; canalObra = null; }
@@ -58,14 +60,22 @@ export async function telaObra(app, obraId, aba) {
   ]);
   if (!perms.gestor && !perms.membro) throw new Error("Você não tem acesso a esta obra.");
 
+  // Etapas principais e subetapas, em ordem (1, 1.1, 1.2, 2, ...)
+  const raizes = etapas.filter((e) => !e.parent_id).sort((a, b) => a.numero - b.numero);
+  const codigo = (e) => { const p = etapas.find((x) => x.id === e.parent_id); return p ? `${p.numero}.${e.numero}` : `${e.numero}`; };
+  const ordenadas = raizes.flatMap((r) => [r, ...etapas.filter((e) => e.parent_id === r.id).sort((a, b) => a.numero - b.numero)]);
+  const capaUrl = (await urlsAssinadas("fotos", [obra.foto_capa]))[obra.foto_capa] || null;
+
   const ctx = {
-    obra, perms, etapas, eu: estado.eu,
+    obra, perms, etapas, raizes, codigo, capaUrl, eu: estado.eu,
     gestor: perms.gestor,
     membrosAtivos: membros.filter((m) => m.status === "ativo"),
     membros,
     pode: (modulo) => !!perms.editar?.[modulo],
-    nomeEtapa: (id) => { const e = etapas.find((x) => x.id === id); return e ? `${e.numero}. ${e.nome}` : "—"; },
-    opcoesEtapas: () => etapas.map((e) => [e.id, `${e.numero}. ${e.nome}`]),
+    nomeEtapa: (id) => { const e = etapas.find((x) => x.id === id); return e ? `${codigo(e)} ${e.nome}` : "—"; },
+    opcoesEtapas: () => ordenadas.map((e) => [e.id, `${e.parent_id ? "\u00a0\u00a0\u00a0" : ""}${codigo(e)} ${e.nome}`]),
+    nomePessoa: (id) => id === obra.gestor_id && perms.gestor ? estado.eu.nome_exibicao
+      : membros.find((m) => m.usuario_id === id)?.usuarios?.nome_exibicao || (id ? "Gestor" : null),
     recarregar: () => telaObra(app, obraId, aba),
   };
 
@@ -79,21 +89,40 @@ export async function telaObra(app, obraId, aba) {
     : [];
   const minhas = liberacoes.filter((l) => !l.usuario_id || l.usuario_id === estado.eu.id);
 
+  const progresso = raizes.length ? Math.round(raizes.reduce((t, e) => t + e.percentual, 0) / raizes.length) : 0;
+  lateralObra({ obra, capaUrl, abas, ativa: aba });
+  definirTitulo(`${obra.nome} · ${MODULOS[aba].t}`);
+
+  const heroi = aba === "painel"
+    ? h("section", { class: "obra-heroi" },
+        h("div", { class: "capa", style: capaUrl ? { backgroundImage: `url("${capaUrl}")` } : null },
+          capaUrl ? null : h("div", { style: { textAlign: "center" } }, icone("obras", { tam: 48 }),
+            ctx.gestor ? h("div", null, h("a", { href: `#/obra/${obraId}/ajustes`, style: { color: "#c9d6e6" } }, "Adicionar foto da obra")) : null)),
+        h("div", { class: "info" },
+          h("div", { class: "linha" }, h("h1", null, obra.nome), selo(st, cor)),
+          h("div", { class: "meta" },
+            obra.endereco || obra.cidade ? h("span", null, icone("local", { tam: 16 }), [obra.endereco, obra.cidade].filter(Boolean).join(" · ")) : null,
+            obra.proprietario ? h("span", null, icone("usuario", { tam: 16 }), obra.proprietario) : null,
+            obra.telefone ? h("a", { href: `tel:${obra.telefone.replace(/\D/g, "")}`, style: { display: "inline-flex", gap: ".3rem", alignItems: "center" } }, icone("telefone", { tam: 16 }), obra.telefone) : null,
+            obra.area_m2 ? h("span", null, `${String(obra.area_m2).replace(".", ",")} m²`) : null,
+            !ctx.gestor && perms.funcao ? h("span", null, icone("ferramentas", { tam: 16 }), `Sua função: ${perms.funcao}`) : null),
+          h("div", { class: "progresso-grande" }, h("strong", null, `${progresso}%`),
+            h("div", { class: "barra" }, h("div", { style: { width: `${progresso}%` } })), h("small", null, "concluído"))))
+    : h("div", { class: "so-celular" },
+        h("a", { href: "#/inicio", class: "voltar" }, icone("voltar", { tam: 16 }), "Obras"),
+        h("div", { class: "linha", style: { marginBottom: ".6rem" } }, h("h1", { style: { margin: 0 } }, obra.nome), selo(st, cor)));
+
   limpar(app,
-    h("div", { class: "obra-topo" },
-      h("a", { href: "#/inicio", class: "voltar" }, "← Obras"),
-      h("div", { class: "linha" }, h("h1", null, obra.nome), selo(st, cor)),
-      obra.endereco ? h("small", null, obra.endereco) : null,
-      !ctx.gestor && perms.funcao ? h("small", null, ` · Sua função: ${perms.funcao}`) : null),
+    heroi,
     obra.status === "finalizada"
-      ? h("div", { class: "faixa-finalizada" },
-          h("strong", null, "Obra finalizada — somente leitura."),
-          minhas.length
-            ? h("span", null, " Edição liberada em: ", minhas.map((l) => `${l.modulos.join(", ")} até ${dataHora(l.fim)}`).join("; "))
-            : h("span", null, ctx.gestor ? " Use Ajustes para liberar edição ou reabrir." : " Só o gestor pode liberar alterações."))
+      ? h("div", { class: "faixa-finalizada" }, icone("alerta"),
+          h("div", null, h("strong", null, "Obra finalizada — somente leitura."),
+            minhas.length
+              ? h("span", null, " Edição liberada em: ", minhas.map((l) => `${l.modulos.join(", ")} até ${dataHora(l.fim)}`).join("; "))
+              : h("span", null, ctx.gestor ? " Em Dados da obra você libera edição ou reabre." : " Só o gestor pode liberar alterações.")))
       : null,
-    h("nav", { class: "abas-obra" }, abas.map(([k, d]) =>
-      h("a", { href: `#/obra/${obraId}/${k}`, class: k === aba ? "ativa" : "" }, d.t))),
+    h("nav", { class: "abas-obra so-celular" }, abas.map(([k, d]) =>
+      h("a", { href: `#/obra/${obraId}/${k}`, class: k === aba ? "ativa" : "" }, icone(d.i, { tam: 16 }), d.t))),
     conteudo);
 
   document.querySelector(".abas-obra .ativa")?.scrollIntoView({ inline: "center", block: "nearest" });

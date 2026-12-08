@@ -1,8 +1,9 @@
-import { sb, q, rpc, moeda, data } from "../sb.js";
-import { h, limpar, formulario, aviso, secao, modal, barra, selo, carregando, botao } from "../ui.js";
+import { sb, q, rpc, moeda, data, urlsAssinadas } from "../sb.js";
+import { h, limpar, formulario, aviso, secao, modal, barra, selo, carregando, botao, kpi } from "../ui.js";
+import { icone } from "../icones.js";
 import { estado, irPara } from "../app.js";
 
-export const STATUS_OBRA = { planejamento: ["Planejamento", ""], em_andamento: ["Em andamento", "azul"], finalizada: ["Finalizada", "cinza"] };
+export const STATUS_OBRA = { planejamento: ["Planejamento", "amarelo"], em_andamento: ["Em andamento", "azul"], finalizada: ["Finalizada", "cinza"] };
 
 export async function telaInicio(app) {
   limpar(app, carregando());
@@ -10,67 +11,99 @@ export async function telaInicio(app) {
   return inicioProfissional(app);
 }
 
+const pctObra = (o) => {
+  const raiz = (o.etapas || []).filter((e) => !e.parent_id);
+  return raiz.length ? Math.round(raiz.reduce((s, e) => s + e.percentual, 0) / raiz.length) : 0;
+};
+
 async function inicioGestor(app) {
-  const obras = await q(sb.from("obras").select("*, etapas(percentual)").eq("gestor_id", estado.eu.id).order("criado_em", { ascending: false }));
+  const obras = await q(sb.from("obras").select("*, etapas(percentual, parent_id)").eq("gestor_id", estado.eu.id).order("criado_em", { ascending: false }));
+  const capas = await urlsAssinadas("fotos", obras.map((o) => o.foto_capa));
+  const ativas = obras.filter((o) => o.status !== "finalizada");
+  const orcTotal = ativas.reduce((s, o) => s + Number(o.orcamento_total || 0), 0);
+
   limpar(app,
-    h("div", { class: "titulo-linha" }, h("h1", null, "Minhas obras"), h("button", { onclick: novaObra }, "+ Nova obra")),
+    h("div", { class: "titulo-linha" },
+      h("div", null, h("h1", null, `Olá, ${estado.eu.nome_exibicao.split(" ")[0]}`), h("small", null, "Acompanhe suas obras e o que precisa da sua atenção.")),
+      h("button", { class: "ouro", onclick: novaObra }, icone("mais"), "Nova obra")),
+    obras.length ? h("div", { class: "kpis" },
+      kpi("Obras ativas", String(ativas.length), `${obras.length} no total`),
+      kpi("Em andamento", String(obras.filter((o) => o.status === "em_andamento").length), null, "azul"),
+      kpi("Orçamento ativo", moeda(orcTotal), "soma das obras não finalizadas", "verde"),
+      kpi("Progresso médio", `${ativas.length ? Math.round(ativas.reduce((s, o) => s + pctObra(o), 0) / ativas.length) : 0}%`, "das obras ativas")) : null,
     obras.length === 0
-      ? secao(null, h("p", null, "Você ainda não cadastrou nenhuma obra."), h("button", { onclick: novaObra }, "Cadastrar a primeira obra"))
-      : h("div", { class: "grade" }, obras.map(cartaoObra)));
+      ? secao(null, h("div", { class: "vazio" },
+          icone("obras", { tam: 40 }), h("p", null, "Você ainda não cadastrou nenhuma obra."),
+          h("button", { class: "ouro", onclick: novaObra }, icone("mais"), "Cadastrar a primeira obra")))
+      : h("div", { class: "grade" }, obras.map((o) => cartaoObra(o, capas[o.foto_capa]))));
 }
 
-function cartaoObra(o) {
-  const pct = o.etapas?.length ? Math.round(o.etapas.reduce((s, e) => s + e.percentual, 0) / o.etapas.length) : 0;
+function cartaoObra(o, capaUrl, extra) {
+  const pct = pctObra(o);
   const [st, cor] = STATUS_OBRA[o.status];
-  return h("a", { class: "cartao obra", href: `#/obra/${o.id}/painel` },
-    h("div", { class: "linha" }, h("strong", null, o.nome), selo(st, cor)),
-    h("small", null, o.endereco || "Sem endereço"),
-    barra(pct), h("small", null, `${pct}% concluído`, o.orcamento_total ? ` · Orçamento ${moeda(o.orcamento_total)}` : ""));
+  return h("a", { class: "cartao cartao-obra", href: `#/obra/${o.id}/painel` },
+    h("div", { class: "capa", style: capaUrl ? { backgroundImage: `url("${capaUrl}")` } : null },
+      selo(st, cor), capaUrl ? null : icone("obras", { tam: 44 })),
+    h("div", { class: "corpo" },
+      h("strong", null, o.nome),
+      h("small", null, [o.endereco, o.cidade].filter(Boolean).join(" · ") || "Sem endereço"),
+      h("div", { class: "linha" }, h("small", null, "Progresso"), h("strong", null, `${pct}%`)),
+      barra(pct),
+      h("small", null, o.orcamento_total ? `Orçamento ${moeda(o.orcamento_total)}` : "Orçamento não informado",
+        o.area_m2 ? ` · ${String(o.area_m2).replace(".", ",")} m²` : ""),
+      extra || null));
 }
 
 function novaObra() {
   modal("Nova obra", (fechar) => formulario([
-    { nome: "nome", rotulo: "Nome da obra", obrigatorio: true, placeholder: "Ex.: Casa Rua das Flores" },
-    { nome: "endereco", rotulo: "Endereço" },
-    { nome: "orcamento_total", rotulo: "Orçamento total (R$)", tipo: "number", passo: "0.01", min: 0 },
+    { nome: "nome", rotulo: "Nome da obra", obrigatorio: true, placeholder: "Ex.: Casa Boulevard" },
+    { nome: "endereco", rotulo: "Endereço", placeholder: "Rua, número, bairro" },
+    { nome: "cidade", rotulo: "Cidade / UF", placeholder: "Rio de Janeiro / RJ" },
+    { nome: "proprietario", rotulo: "Proprietário / cliente" },
+    { nome: "telefone", rotulo: "Telefone do proprietário", tipo: "tel" },
+    { nome: "area_m2", rotulo: "Área construída (m²)", tipo: "number", passo: "0.01", min: 0 },
     { nome: "data_inicio", rotulo: "Início previsto", tipo: "date" },
     { nome: "data_fim", rotulo: "Término previsto", tipo: "date" },
+    { nome: "orc_mao_obra", rotulo: "Orçamento mão de obra (R$)", tipo: "number", passo: "0.01", min: 0 },
+    { nome: "orc_material", rotulo: "Orçamento material (R$)", tipo: "number", passo: "0.01", min: 0 },
+    { nome: "orc_equipamentos", rotulo: "Orçamento equipamentos (R$)", tipo: "number", passo: "0.01", min: 0 },
+    { nome: "orc_outros", rotulo: "Orçamento outros (R$)", tipo: "number", passo: "0.01", min: 0 },
   ], async (v) => {
-    const o = await q(sb.from("obras").insert({ ...v, orcamento_total: v.orcamento_total || 0 }).select().single());
+    for (const k of ["orc_mao_obra", "orc_material", "orc_equipamentos", "orc_outros"]) v[k] = v[k] || 0;
+    const o = await q(sb.from("obras").insert({ ...v, gestor_id: estado.eu.id }).select("id").single());
     fechar();
-    aviso("Obra criada com as 5 etapas.");
+    aviso("Obra criada com as 5 etapas. Agora monte as subetapas e convide a equipe.");
     irPara(`#/obra/${o.id}/painel`);
-  }, { botao: "Criar obra" }));
+  }, { botao: "Criar obra" }), { largo: true });
 }
 
 async function inicioProfissional(app) {
   const [convites, vinculos] = await Promise.all([
-    q(sb.from("convites").select("*, obras(nome, endereco), gestor:usuarios!convites_convidado_por_fkey(nome_exibicao)")
+    q(sb.from("convites").select("*, obras(nome, endereco, cidade), gestor:usuarios!convites_convidado_por_fkey(nome_exibicao)")
       .eq("convidado_id", estado.eu.id).eq("status", "pendente").gt("expira_em", new Date().toISOString())
       .order("criado_em", { ascending: false })),
-    q(sb.from("obra_membros").select("funcao, etapas, obras(*, etapas(percentual))")
+    q(sb.from("obra_membros").select("funcao, etapas, obras(*, etapas(percentual, parent_id))")
       .eq("usuario_id", estado.eu.id).eq("status", "ativo")),
   ]);
+  const capas = await urlsAssinadas("fotos", vinculos.map((v) => v.obras?.foto_capa));
 
   limpar(app,
-    h("h1", null, "Olá, ", estado.eu.nome_exibicao.split(" ")[0]),
-    h("p", { class: "dica" }, "Seu usuário para convites: ", h("strong", null, estado.eu.usuario)),
+    h("div", { class: "titulo-linha" },
+      h("div", null, h("h1", null, `Olá, ${estado.eu.nome_exibicao.split(" ")[0]}`),
+        h("small", null, "Seu usuário para receber convites: ", h("strong", null, estado.eu.usuario)))),
     convites.length ? secao(`Convites (${convites.length})`, convites.map((c) => cartaoConvite(c, app))) : null,
-    h("h2", { class: "sub" }, "Minhas obras"),
+    h("h2", null, "Minhas obras"),
     vinculos.length === 0
-      ? secao(null, h("p", null, "Você ainda não está em nenhuma obra. Passe seu nome de usuário ao gestor para receber um convite."))
-      : h("div", { class: "grade" }, vinculos.map((v) => {
-          const c = cartaoObra(v.obras);
-          c.append(h("small", { class: "funcao" }, `${v.funcao} · etapas ${v.etapas.join(", ") || "—"}`));
-          return c;
-        })));
+      ? secao(null, h("p", { class: "vazio" }, "Você ainda não está em nenhuma obra. Passe seu nome de usuário ao gestor para receber um convite."))
+      : h("div", { class: "grade" }, vinculos.map((v) => cartaoObra(v.obras, capas[v.obras?.foto_capa],
+          h("span", { class: "funcao" }, `${v.funcao}${v.etapas.length ? " · etapas " + v.etapas.join(", ") : ""}`)))));
 }
 
 function cartaoConvite(c, app) {
   return h("div", { class: "convite" },
     h("div", null,
       h("strong", null, c.obras?.nome), h("br"),
-      h("small", null, `${c.obras?.endereco || ""}`), h("br"),
+      h("small", null, [c.obras?.endereco, c.obras?.cidade].filter(Boolean).join(" · ")), h("br"),
       h("small", null, `Gestor: ${c.gestor?.nome_exibicao} · Função: ${c.funcao} · Etapas: ${c.etapas.join(", ") || "—"}`),
       c.mensagem ? h("p", { class: "mensagem" }, `“${c.mensagem}”`) : null,
       h("small", null, `Vence em ${data(c.expira_em)}`)),
@@ -80,7 +113,7 @@ function cartaoConvite(c, app) {
         await rpc("responder_convite", { p_convite: c.id, p_aceitar: true });
         aviso("Convite aceito! Você já faz parte da obra.");
         irPara(`#/obra/${c.obra_id}/painel`);
-      })));
+      }, "verde")));
 }
 
 function recusar(c, app) {

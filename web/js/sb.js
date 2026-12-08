@@ -53,3 +53,35 @@ export const num = (v, casas = 2) => Number(v || 0).toLocaleString("pt-BR", { ma
 export const data = (d) => (d ? new Date(d.length === 10 ? d + "T12:00:00" : d).toLocaleDateString("pt-BR", { timeZone: FUSO }) : "—");
 export const dataHora = (d) => (d ? new Date(d).toLocaleString("pt-BR", { timeZone: FUSO, dateStyle: "short", timeStyle: "short" }) : "—");
 export const hoje = () => new Date().toLocaleDateString("sv-SE", { timeZone: FUSO });
+
+/** Links temporários (1 h) para arquivos privados do Storage: { caminho: url } */
+export async function urlsAssinadas(bucket, caminhos) {
+  const lista = [...new Set((caminhos || []).filter(Boolean))];
+  if (!lista.length) return {};
+  const { data } = await sb.storage.from(bucket).createSignedUrls(lista, 3600);
+  return Object.fromEntries((data || []).filter((x) => x.signedUrl).map((x) => [x.path, x.signedUrl]));
+}
+
+/** Reduz fotos grandes do celular para no máximo 1920 px */
+export async function reduzirImagem(arq, max = 1920) {
+  if (!/^image\/(jpeg|png|webp)$/.test(arq.type)) return arq;
+  try {
+    const bmp = await createImageBitmap(arq);
+    const esc = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    if (esc === 1 && arq.size < 1.5e6) return arq;
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * esc); c.height = Math.round(bmp.height * esc);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    return await new Promise((r) => c.toBlob((b) => r(b || arq), "image/jpeg", 0.85));
+  } catch { return arq; }
+}
+
+/** Envia uma imagem para o Storage e devolve o caminho salvo */
+export async function enviarImagem(bucket, pasta, arq) {
+  const img = await reduzirImagem(arq);
+  const ext = img.type === "image/jpeg" ? "jpg" : img.type === "application/pdf" ? "pdf" : (arq.name.split(".").pop() || "jpg").toLowerCase();
+  const caminho = `${pasta}/${crypto.randomUUID()}.${ext}`;
+  const { error } = await sb.storage.from(bucket).upload(caminho, img, { contentType: img.type || arq.type });
+  if (error) throw new Error(mensagemErro(error));
+  return caminho;
+}

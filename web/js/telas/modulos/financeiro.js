@@ -1,7 +1,7 @@
 import { sb, q, rpc, moeda, num, data, hoje } from "../../sb.js";
 import { h, limpar, secao, tabela, modal, formulario, aviso, botao } from "../../ui.js";
 
-const TIPO = { empreitada: "Empreitada", diaria: "Diária", outro: "Outro" };
+const TIPO = { empreitada: "Empreitada", diaria: "Diária", equipamento: "Equipamento / aluguel", outro: "Outro" };
 
 export async function render(ctx, el) {
   const obra = ctx.obra.id;
@@ -21,13 +21,17 @@ export async function render(ctx, el) {
     q(sb.from("movimentacoes").select("etapa_id, sinal, quantidade, custo_unitario").eq("obra_id", obra).eq("origem_tipo", "requisicao")),
     q(sb.from("vw_energia_diaria").select("etapa_id, kwh, custo").eq("obra_id", obra)),
   ]);
-  const f = r.financeiro;
+  const cat = r.custos.categorias;
+  const orc = cat.reduce((t, x) => t + Number(x.orcado), 0) || Number(r.custos.orcamento_total) || 0;
+  const gasto = cat.reduce((t, x) => t + Number(x.realizado), 0);
+  const f = { orcamento: orc, gasto_total: gasto, energia: energia.reduce((t, x) => t + Number(x.custo), 0) };
 
-  const porEtapa = ctx.etapas.map((e) => {
-    const mat = movs.filter((m) => m.etapa_id === e.id).reduce((s, m) => s + m.sinal * m.quantidade * (m.custo_unitario || 0), 0);
-    const mao = pagamentos.filter((p) => p.etapa_id === e.id).reduce((s, p) => s + Number(p.valor), 0);
-    const en = energia.filter((x) => x.etapa_id === e.id).reduce((s, x) => s + Number(x.custo), 0);
-    const kwh = energia.filter((x) => x.etapa_id === e.id).reduce((s, x) => s + Number(x.kwh), 0);
+  const porEtapa = ctx.raizes.map((e) => {
+    const ids = new Set([e.id, ...ctx.etapas.filter((x) => x.parent_id === e.id).map((x) => x.id)]);
+    const mat = movs.filter((m) => ids.has(m.etapa_id)).reduce((s, m) => s + m.sinal * m.quantidade * (m.custo_unitario || 0), 0);
+    const mao = pagamentos.filter((p) => ids.has(p.etapa_id)).reduce((s, p) => s + Number(p.valor), 0);
+    const en = energia.filter((x) => ids.has(x.etapa_id)).reduce((s, x) => s + Number(x.custo), 0);
+    const kwh = energia.filter((x) => ids.has(x.etapa_id)).reduce((s, x) => s + Number(x.kwh), 0);
     return { e, mat, mao, en, kwh, total: mat + mao + en };
   });
 
