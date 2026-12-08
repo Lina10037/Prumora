@@ -59,7 +59,7 @@ export async function telaObra(app, obraId, aba) {
     q(sb.from("obras").select("*").eq("id", obraId).single()),
     rpc("minhas_permissoes", { p_obra: obraId }),
     q(sb.from("etapas").select("*").eq("obra_id", obraId).order("numero")),
-    q(sb.from("obra_membros").select("*, usuarios(id, usuario, nome_exibicao)").eq("obra_id", obraId).order("entrou_em")),
+    q(sb.from("obra_membros").select("*, usuarios(id, usuario, nome_exibicao, codigo)").eq("obra_id", obraId).order("entrou_em")),
   ]);
   if (!perms.gestor && !perms.membro) throw new Error("Você não tem acesso a esta obra.");
 

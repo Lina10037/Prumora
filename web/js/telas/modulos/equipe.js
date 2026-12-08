@@ -2,6 +2,7 @@ import { sb, q, rpc, funcao, data, moeda, enviarImagem, urlsAssinadas } from "..
 import { h, limpar, cartao, tabela, selo, modal, formulario, aviso, botao, confirmar, iniciais } from "../../ui.js";
 import { icone } from "../../icones.js";
 import { ESPECIALIDADES, nomeEsp, FORMAS_PAGTO, unidadeForma } from "../../constantes.js";
+import { imprimirEtiquetas, botaoLer } from "../../codigos.js";
 
 const ST_CONV = { pendente: ["Pendente", "azul"], aceito: ["Aceito", "verde"], recusado: ["Recusado", "vermelho"],
                   cancelado: ["Cancelado", "cinza"], expirado: ["Expirado", "cinza"] };
@@ -13,7 +14,7 @@ export async function render(ctx, el) {
   const obra = ctx.obra.id;
   const [convites, membros, remun, propostas, internos] = await Promise.all([
     q(sb.from("convites").select("*, usuarios!convites_convidado_id_fkey(usuario, nome_exibicao)").eq("obra_id", obra).order("criado_em", { ascending: false })),
-    q(sb.from("obra_membros").select("*, usuarios(id, usuario, nome_exibicao)").eq("obra_id", obra).order("entrou_em")),
+    q(sb.from("obra_membros").select("*, usuarios(id, usuario, nome_exibicao, codigo)").eq("obra_id", obra).order("entrou_em")),
     ctx.financeiro ? q(sb.from("remuneracoes").select("*").eq("obra_id", obra)) : Promise.resolve([]),
     ctx.financeiro ? q(sb.from("propostas").select("*").eq("obra_id", obra).order("criado_em", { ascending: false })) : Promise.resolve([]),
     ctx.gestor ? rpc("meus_internos").catch(() => []) : Promise.resolve([]),
@@ -46,13 +47,18 @@ export async function render(ctx, el) {
           return sel;
         })()) : h("p", { class: "vazio" }, "Coloque alguém na equipe primeiro.")) : null,
 
-    cartao(`Equipe (${ativos.length})`, null, membros.length ? h("div", { class: "lista-pessoas" }, membros.map((m) => {
+    cartao(`Equipe (${ativos.length})`, profs.some((m) => m.usuarios.codigo) ? botao("Crachás", () => imprimirEtiquetas(profs.filter((m) => m.usuarios.codigo).map(cracha), { titulo: "Crachás da equipe" }), "sec peq") : null,
+      membros.length > 3 ? h("div", { class: "filtros-linha", style: { marginBottom: ".6rem" } },
+        h("label", { class: "busca" }, icone("busca", { tam: 18 }), h("input", { type: "search", placeholder: "Nome, @usuario ou código (FUN-…)", oninput: (e) => filtrarPessoas(el, e.target.value) })),
+        botaoLer((c) => { const i = el.querySelector(".busca input"); i.value = c; filtrarPessoas(el, c); }, "Crachá")) : null,
+      membros.length ? h("div", { class: "lista-pessoas" }, membros.map((m) => {
       const r = remDe(m.usuario_id), pend = pendenteDe(m.usuario_id);
       const ativo = m.status === "ativo";
-      return h("div", { class: "pessoa-linha" + (ativo ? "" : " inativa") },
+      return h("div", { class: "pessoa-linha" + (ativo ? "" : " inativa"), "data-busca": `${m.usuarios.nome_exibicao} @${m.usuarios.usuario} ${m.usuarios.codigo || ""}`.toLowerCase() },
         h("span", { class: "avatar grande" }, iniciais(m.usuarios.nome_exibicao)),
         h("div", { class: "pl-info" },
           h("strong", null, m.usuarios.nome_exibicao), h("small", null, ` @${m.usuarios.usuario}`),
+          m.usuarios.codigo ? [" ", h("code", null, m.usuarios.codigo)] : null,
           h("div", { class: "acoes-linha", style: { marginTop: ".25rem" } },
             m.papel === "financeiro" ? selo("Financeiro / co-gestor", "roxo") : [
               selo(m.vinculo === "interno" ? "Interno" : "Autônomo", m.vinculo === "interno" ? "escuro" : "cinza"),
@@ -65,6 +71,7 @@ export async function render(ctx, el) {
         ativo ? h("div", { class: "acoes-linha" },
           botao("Editar", () => editarMembro(ctx, m, r, pend, recarregar), "sec peq"),
           m.papel !== "financeiro" && ctx.gestor ? botao("Senha temporária", () => resetarSenha(m), "sec peq") : null,
+          m.usuarios.codigo ? botao("Crachá", () => imprimirEtiquetas([cracha(m)], { titulo: `Crachá ${m.usuarios.codigo}` }), "fantasma peq") : null,
           ctx.gestor ? botao("Remover", async () => {
             if (!(await confirmar(`Remover ${m.usuarios.nome_exibicao} da obra? Perde o acesso na hora; o histórico fica.`, { perigo: true, ok: "Remover" }))) return;
             await rpc("remover_membro", { p_obra: obra, p_usuario: m.usuario_id }); aviso("Removido."); recarregar();
@@ -95,6 +102,12 @@ export async function render(ctx, el) {
       { t: "Enviado", v: (c) => data(c.criado_em) },
       { t: "", v: (c) => c.status === "pendente" && ctx.gestor ? botao("Cancelar", async () => { await rpc("cancelar_convite", { p_convite: c.id }); render(ctx, el); }, "sec peq") : null },
     ].filter(Boolean), convites, { vazio: "Nenhum convite enviado." })));
+}
+
+const cracha = (m) => ({ codigo: m.usuarios.codigo, nome: m.usuarios.nome_exibicao, linha2: (m.especialidades || []).map(nomeEsp).join(", ") || m.funcao });
+function filtrarPessoas(el, texto) {
+  const t = String(texto || "").trim().toLowerCase();
+  el.querySelectorAll(".lista-pessoas .pessoa-linha").forEach((p) => { p.hidden = !!t && !p.dataset.busca.includes(t); });
 }
 
 /** Campo de busca estilo rede social: @nome → lista → escolhido */
@@ -130,7 +143,7 @@ function buscaPessoa(aoEscolher, { soProfissional = false } = {}) {
 
 function formConvite(ctx, depois) {
   const papel = h("select", null, h("option", { value: "profissional" }, "Profissional autônomo"), h("option", { value: "financeiro" }, "Financeiro / co-gestor (vê e lança valores)"));
-  const pessoa = buscaPessoa((u) => { if (u?.perfil === "gestor") { papel.value = "financeiro"; trocar(); } });
+  const pessoa = buscaPessoa((u) => { if (u?.perfil === "gestor") aviso("É uma conta de gestor: pode entrar como profissional (ele vê esta obra no modo profissional) ou como financeiro."); });
   const esps = h("div", { class: "checks" }, ESPECIALIDADES.map(([k, t]) => h("label", { class: "check" }, h("input", { type: "checkbox", value: k }), " ", t)));
   const forma = h("select", null, FORMAS_PAGTO.map(([k, t]) => h("option", { value: k }, k === "empreitada" ? "Empreitada (valor fechado por etapa)" : t)));
   const valor = h("input", { type: "number", step: "0.01", min: "0.01", inputmode: "decimal", placeholder: "R$" });
@@ -182,7 +195,7 @@ function formConvite(ctx, depois) {
 
 function registrarInterno(ctx, depois) {
   let arquivo = null;
-  const pessoa = buscaPessoa(() => {}, { soProfissional: true });
+  const pessoa = buscaPessoa(() => {});
   const foto = h("input", { type: "file", accept: "image/*,application/pdf", capture: "environment" });
   const rotFoto = h("label", { class: "botao-foto" }, foto, icone("camera", { tam: 28 }), h("span", null, "Foto do comprovante do vínculo"),
     h("small", null, "Carteira de trabalho, contrato, crachá ou holerite"));

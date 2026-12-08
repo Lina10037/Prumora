@@ -672,3 +672,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: .8rem; background
 .linha-tempo.auditoria li { display: grid; gap: .15rem; }
 .aud-topo { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
 .aud-topo button { margin-left: auto; padding: .2rem; }
+
+/* ===== v6: modo gestor / profissional ===== */
+.troca-modo { display: inline-flex; padding: 3px; border-radius: 99px; background: var(--linha); border: 1px solid var(--borda); }
+.troca-modo button { display: inline-flex; align-items: center; gap: .3rem; border: 0; background: transparent; color: var(--suave); padding: .4rem .8rem; border-radius: 99px; font-weight: 700; font-size: .85rem; }
+.troca-modo button.ativa { background: var(--noite); color: #fff; }

@@ -50,7 +50,7 @@ export async function rotear() {
       lateralGeral(rota === "entrar" ? "inicio" : rota, estado.naoLidas);
       barraGeral(["conta", "notificacoes", "kit"].includes(rota) ? rota : "inicio", estado.naoLidas);
       definirTitulo({ conta: "Minha conta", notificacoes: "Notificações", "trocar-senha": "Nova senha", kit: "Ferramentas do app" }[rota] ||
-        (estado.eu?.perfil === "gestor" ? "Minhas obras" : "Minhas obras e convites"));
+        ((estado.eu?.modo || estado.eu?.perfil) === "gestor" ? "Minhas obras" : "Minhas obras e convites"));
     }
     switch (rota) {
       case "entrar": location.hash = "#/inicio"; return;
@@ -68,8 +68,8 @@ export async function rotear() {
       h("h2", null, desatualizado ? "Falta atualizar o banco no Supabase" : "Algo deu errado"),
       h("p", null, e.message),
       desatualizado ? h("ol", null,
-        h("li", null, "Se ainda não rodou as versões anteriores, rode antes, em ordem: ", ...["V2", "V3", "V4"].flatMap((v, i) => [i ? ", " : "", h("a", { href: `https://raw.githubusercontent.com/Lina10037/Prumora/main/supabase/ATUALIZAR_${v}.sql`, target: "_blank", rel: "noopener" }, `ATUALIZAR_${v}.sql`)]), "."),
-        h("li", null, "Abra o ", h("a", { href: "https://raw.githubusercontent.com/Lina10037/Prumora/main/supabase/ATUALIZAR_V5.sql", target: "_blank", rel: "noopener" }, "ATUALIZAR_V5.sql"), " e copie todo o texto."),
+        h("li", null, "Se ainda não rodou as versões anteriores, rode antes, em ordem: ", ...["V2", "V3", "V4", "V5"].flatMap((v, i) => [i ? ", " : "", h("a", { href: `https://raw.githubusercontent.com/Lina10037/Prumora/main/supabase/ATUALIZAR_${v}.sql`, target: "_blank", rel: "noopener" }, `ATUALIZAR_${v}.sql`)]), "."),
+        h("li", null, "Abra o ", h("a", { href: "https://raw.githubusercontent.com/Lina10037/Prumora/main/supabase/ATUALIZAR_V6.sql", target: "_blank", rel: "noopener" }, "ATUALIZAR_V6.sql"), " e copie todo o texto."),
         h("li", null, "No Supabase: SQL Editor → New query → cole → Run."),
         h("li", null, "Volte aqui e toque em Tentar de novo.")) : null,
       h("div", { class: "acoes esquerda" },

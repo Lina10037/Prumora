@@ -10,8 +10,24 @@ export const STATUS_OBRA = { planejamento: ["Planejamento", "amarelo"], em_andam
 
 export async function telaInicio(app) {
   limpar(app, carregando());
-  if (estado.eu.perfil === "gestor") return inicioGestor(app);
+  if ((estado.eu.modo || estado.eu.perfil) === "gestor") return inicioGestor(app);
   return inicioProfissional(app);
+}
+
+/** Conta de gestor: troca entre ver as próprias obras e as obras em que foi chamado como profissional */
+export function trocaModo(app) {
+  if (estado.eu.perfil !== "gestor") return null;
+  const modo = estado.eu.modo || "gestor";
+  const trocar = async (novo) => {
+    if (novo === modo) return;
+    await rpc("definir_modo", { p_modo: novo });
+    estado.eu.modo = novo;
+    aviso(novo === "profissional" ? "Modo profissional: aqui aparecem as obras em que outro gestor chamou você." : "Modo gestor: suas obras.");
+    if (location.hash !== "#/inicio") location.hash = "#/inicio"; else telaInicio(app);
+  };
+  return h("div", { class: "troca-modo", role: "group", "aria-label": "Modo de uso" },
+    h("button", { type: "button", class: modo === "gestor" ? "ativa" : "", onclick: () => trocar("gestor") }, icone("obras", { tam: 16 }), "Gestor"),
+    h("button", { type: "button", class: modo === "profissional" ? "ativa" : "", onclick: () => trocar("profissional") }, icone("ferramentas", { tam: 16 }), "Profissional"));
 }
 
 const pctObra = (o) => {
@@ -22,7 +38,7 @@ const pctObra = (o) => {
 async function inicioGestor(app) {
   const [proprias, comoFin] = await Promise.all([
     q(sb.from("obras").select("*, etapas(percentual, parent_id)").eq("gestor_id", estado.eu.id).order("criado_em", { ascending: false })),
-    q(sb.from("obra_membros").select("obras(*, etapas(percentual, parent_id))").eq("usuario_id", estado.eu.id).eq("status", "ativo")),
+    q(sb.from("obra_membros").select("obras(*, etapas(percentual, parent_id))").eq("usuario_id", estado.eu.id).eq("status", "ativo").eq("papel", "financeiro")),
   ]);
   const extras = comoFin.map((m) => m.obras).filter(Boolean).map((o) => ({ ...o, _financeiro: true }));
   const obras = [...proprias, ...extras];
@@ -34,7 +50,7 @@ async function inicioGestor(app) {
   limpar(app,
     h("div", { class: "titulo-linha" },
       h("div", null, h("h1", null, `Olá, ${estado.eu.nome_exibicao.split(" ")[0]}`), h("small", null, "Acompanhe suas obras e o que precisa da sua atenção.")),
-      h("button", { class: "ouro", onclick: novaObra }, icone("mais"), "Nova obra")),
+      h("div", { class: "acoes-linha" }, trocaModo(app), h("button", { class: "ouro", onclick: novaObra }, icone("mais"), "Nova obra"))),
     obras.length ? h("div", { class: "kpis" },
       kpi("Obras ativas", String(ativas.length), `${obras.length} no total`),
       kpi("Em andamento", String(obras.filter((o) => o.status === "em_andamento").length), null, "azul"),
@@ -110,12 +126,13 @@ function novaObra() {
 }
 
 async function inicioProfissional(app) {
+  definirFab(null);
   const [convites, vinculos] = await Promise.all([
     q(sb.from("convites").select("*, obras(nome, endereco, cidade), gestor:usuarios!convites_convidado_por_fkey(nome_exibicao)")
       .eq("convidado_id", estado.eu.id).eq("status", "pendente").gt("expira_em", new Date().toISOString())
       .order("criado_em", { ascending: false })),
     q(sb.from("obra_membros").select("funcao, etapas, obras(*, etapas(percentual, parent_id))")
-      .eq("usuario_id", estado.eu.id).eq("status", "ativo")),
+      .eq("usuario_id", estado.eu.id).eq("status", "ativo").eq("papel", "profissional")),
   ]);
   const recarregar = () => telaInicio(app);
   const [capas, propostas, ganhos, pendVinc] = await Promise.all([
@@ -129,13 +146,17 @@ async function inicioProfissional(app) {
   limpar(app,
     h("div", { class: "titulo-linha" },
       h("div", null, h("h1", null, `Olá, ${estado.eu.nome_exibicao.split(" ")[0]}`),
-        h("small", null, "Seu usuário para receber convites: ", h("strong", null, estado.eu.usuario)))),
+        h("small", null, "Seu usuário para receber convites: ", h("strong", null, estado.eu.usuario),
+          estado.eu.codigo ? [" · código ", h("strong", null, estado.eu.codigo)] : null)),
+      trocaModo(app)),
+    estado.eu.perfil === "gestor" ? h("div", { class: "aviso-compra" }, icone("ferramentas"),
+      h("span", null, "Você está no modo profissional: vê as obras em que outro gestor chamou você. Para ver e criar as suas obras, toque em ", h("strong", null, "Gestor"), ".")) : null,
     pendVinc,
     convites.length ? secao(`Convites (${convites.length})`, convites.map((c) => cartaoConvite(c, app))) : null,
     h("h2", null, "Minhas obras"),
     vinculos.length === 0
       ? secao(null, h("p", { class: "vazio" }, "Você ainda não está em nenhuma obra. Passe seu nome de usuário ao gestor para receber um convite."))
-      : h("div", { class: "grade" }, vinculos.map((v) => cartaoObra(v.obras, capas[v.obras?.foto_capa],
+      : h("div", { class: "grade" }, vinculos.filter((v) => v.obras).map((v) => cartaoObra(v.obras, capas[v.obras?.foto_capa],
           h("span", { class: "funcao" }, `${v.funcao}${v.etapas.length ? " · etapas " + v.etapas.join(", ") : ""}`)))),
     ganhos);
 }

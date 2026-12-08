@@ -1,4 +1,5 @@
 import { sb, rpc, mensagemErro } from "../sb.js";
+import { trocaModo } from "./inicio.js";
 import { h, limpar, formulario, aviso, secao, botao, confirmar } from "../ui.js";
 import { estado } from "../app.js";
 import { mostrarCodigo } from "./entrar.js";
@@ -11,7 +12,9 @@ export function telaConta(app) {
       h("dl", { class: "dados" },
         h("dt", null, "Nome"), h("dd", null, eu.nome_exibicao),
         h("dt", null, "Usuário"), h("dd", null, eu.usuario),
-        h("dt", null, "Perfil"), h("dd", null, eu.perfil === "gestor" ? "Gestor" : "Profissional")),
+        h("dt", null, "Perfil"), h("dd", null, eu.perfil === "gestor" ? `Gestor (agora no modo ${(eu.modo || "gestor") === "gestor" ? "gestor" : "profissional"})` : "Profissional"),
+        eu.codigo ? [h("dt", null, "Código de funcionário"), h("dd", null, h("strong", null, eu.codigo))] : null),
+      eu.perfil === "gestor" ? h("div", { class: "pilha" }, h("small", null, "Trabalha também como profissional na obra de outro gestor? Troque o modo. No modo profissional você vê as obras em que foi chamado; no modo gestor, as suas."), trocaModo(app)) : null,
       formulario([{ nome: "nome_exibicao", rotulo: "Nome de exibição", obrigatorio: true, valor: eu.nome_exibicao }],
         async (v) => {
           const { error } = await sb.from("usuarios").update({ nome_exibicao: v.nome_exibicao }).eq("id", eu.id);
