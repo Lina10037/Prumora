@@ -133,6 +133,7 @@ export async function render(ctx, el) {
 
     secao("Tomadas inteligentes",
       h("p", { class: "dica" }, "O Device ID fica no app Smart Life/Avant Neo (Dispositivo > ✎ > Informações) ou na Tuya IoT Platform. Ferramentas acima de 1000 W: só tomadas de 16A ou 20A."),
+      h("p", { class: "dica" }, "Para configurar a tomada de uma ferramenta específica, com passo a passo e teste: abra ", h("a", { href: `#/obra/${o.id}/ferramentas` }, "Ferramentas"), " e toque em “Configurar tomada” na ferramenta."),
       tabela([
         { t: "Nome", v: (p) => p.nome },
         { t: "Device ID", v: (p) => p.device_id },

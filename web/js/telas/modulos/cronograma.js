@@ -3,18 +3,22 @@ import { h, limpar, barra, selo, modal, formulario, aviso, botao, confirmar, ini
 import { icone } from "../../icones.js";
 import { ESPECIALIDADES, nomeEsp } from "../../constantes.js";
 import { imprimirOS } from "./os.js";
+import { carregarMidias, blocoMidias, adicionarMidia } from "../midias.js";
 
 const ST = { pendente: ["Pendente", "cinza"], em_andamento: ["Em andamento", "azul"], concluida: ["Concluída", "verde"] };
 const abertas = new Set();
 let soMinhas = true;
 
 export async function render(ctx, el) {
-  const [etapas, tarefas, empreitadas, apont] = await Promise.all([
+  const [etapas, tarefas, empreitadas, apont, midias] = await Promise.all([
     q(sb.from("etapas").select("*").eq("obra_id", ctx.obra.id).order("numero")),
     q(sb.from("tarefas").select("*").eq("obra_id", ctx.obra.id).order("criado_em")),
     ctx.financeiro ? q(sb.from("empreitadas").select("*").eq("obra_id", ctx.obra.id).neq("status", "cancelada")) : Promise.resolve([]),
     q(sb.from("apontamentos").select("*, usuarios(nome_exibicao)").eq("obra_id", ctx.obra.id).order("criado_em", { ascending: false }).limit(300)),
+    carregarMidias(ctx.obra.id),
   ]);
+  const midiasEtapa = (id) => midias.filter((m) => m.etapa_id === id && !m.tarefa_id);
+  const midiasTarefa = (id) => midias.filter((m) => m.tarefa_id === id);
   const recarregar = () => render(ctx, el);
   const raizes = etapas.filter((e) => !e.parent_id);
   const subs = (id) => etapas.filter((e) => e.parent_id === id);
@@ -39,11 +43,13 @@ export async function render(ctx, el) {
         h("div", null, h("span", null, t.titulo), h("br"),
           h("small", null, [ctx.nomePessoa(t.responsavel_id), t.previsto_fim ? `prazo ${data(t.previsto_fim)}` : null].filter(Boolean).join(" · ")),
           h("div", { class: "mini-barra" }, barra(t.percentual), h("small", null, `${t.percentual}%`)),
+          midiasTarefa(t.id).length ? blocoMidias({ ...ctx, gestor: false }, midiasTarefa(t.id), { titulo: "Modelo / referência" }) : null,
           ua ? h("small", { class: "ultimo-apont" }, `Último registro: ${ua.usuarios?.nome_exibicao} · ${data(ua.data)} · ${ua.situacao === "concluida" ? "concluiu" : `parou em ${ua.percentual}%`}${ua.observacao ? " · " + ua.observacao : ""}`) : null)),
       h("div", { class: "acoes-linha" },
         espSelo(t.especialidade), selo(...ST[t.status]),
         pode && t.status !== "concluida" ? botao("Registrar trabalho", () => apontar(ctx, t, recarregar), "ouro peq") : null,
         h("button", { class: "fantasma", type: "button", onclick: () => imprimirOS(ctx, t, etapas), "aria-label": "Imprimir O.S.", title: "Imprimir O.S." }, icone("nota", { tam: 16 })),
+        g ? h("button", { class: "fantasma", type: "button", onclick: () => adicionarMidia(ctx, { tarefa_id: t.id }, "referencia", recarregar), "aria-label": "Imagem ou link de referência", title: "Imagem ou link de referência" }, icone("camera", { tam: 16 })) : null,
         g ? h("button", { class: "fantasma", type: "button", onclick: () => editarTarefa(ctx, t.etapa_id, t, recarregar), "aria-label": "Editar tarefa" }, icone("editar", { tam: 16 })) : null));
   };
   const listaTarefas = (id) => { const ts = tarefasDe(id); return ts.length ? h("ul", { class: "tarefas" }, ts.map(itemTarefa)) : null; };
@@ -69,6 +75,7 @@ export async function render(ctx, el) {
         h("div", { class: "acoes-linha" }, h("strong", null, `${s.percentual}%`),
           g ? h("button", { class: "fantasma", type: "button", onclick: () => editarEtapa(ctx, s, etapas, tarefas, recarregar), "aria-label": "Editar subetapa" }, icone("editar", { tam: 16 })) : null)),
       barra(s.percentual),
+      blocoMidias(ctx, midiasEtapa(s.id), { alvo: { etapa_id: s.id }, depois: recarregar }),
       listaTarefas(s.id),
       blocoEmpreitada(s),
       g ? h("button", { class: "fantasma", type: "button", onclick: () => editarTarefa(ctx, s.id, null, recarregar) }, icone("mais", { tam: 16 }), "Tarefa") : null);
@@ -105,6 +112,7 @@ export async function render(ctx, el) {
             botao("Editar etapa", () => editarEtapa(ctx, e, etapas, tarefas, recarregar), "sec peq"),
             botao("+ Subetapa", () => editarEtapa(ctx, { obra_id: ctx.obra.id, parent_id: e.id, especialidade: e.especialidade }, etapas, tarefas, recarregar), "sec peq"),
             botao("+ Tarefa na etapa", () => editarTarefa(ctx, e.id, null, recarregar), "sec peq")) : null,
+          blocoMidias(ctx, midiasEtapa(e.id), { alvo: { etapa_id: e.id }, depois: recarregar }),
           listaTarefas(e.id),
           blocoEmpreitada(e),
           filhos.map((s) => blocoSub(e, s)),

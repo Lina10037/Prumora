@@ -18,6 +18,7 @@ export function lateralGeral(rotaAtiva, naoLidas = 0) {
     h("a", { href: "#/inicio", class: "lat-marca" }, h("img", { src: "icones/icone-48.png", alt: "", width: 30, height: 30 }), "Prumora"),
     h("div", { class: "lat-titulo" }, "Menu"),
     link("#/inicio", "obras", "Obras", rotaAtiva === "inicio"),
+    link("#/kit", "calculadora", "Ferramentas do app", rotaAtiva === "kit"),
     link("#/notificacoes", "sino", "Notificações", rotaAtiva === "notificacoes", naoLidas || null),
     link("#/conta", "usuario", "Minha conta", rotaAtiva === "conta"),
     h("div", { class: "lat-rodape" }, "A obra no prumo, em tempo real."));
@@ -54,6 +55,7 @@ export function barraGeral(rota, naoLidas = 0) {
     h("span", { class: "bi-ico" }, icone(ico, { tam: 22 }), badge ? h("span", { class: "bi-badge" }, badge > 99 ? "99+" : badge) : null), texto);
   limpar(el,
     item("#/inicio", "obras", "Obras", rota === "inicio"),
+    item("#/kit", "calculadora", "Ferramentas", rota === "kit"),
     item("#/notificacoes", "sino", "Avisos", rota === "notificacoes", naoLidas || null),
     item("#/conta", "usuario", "Conta", rota === "conta"));
   topoVoltar(null);

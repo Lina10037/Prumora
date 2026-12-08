@@ -1,5 +1,5 @@
 import { sb, q, rpc, num, moeda, data, dataHora } from "../../sb.js";
-import { h, limpar, cartao, tabela, selo, modal, formulario, aviso, botao } from "../../ui.js";
+import { h, limpar, cartao, tabela, selo, modal, formulario, aviso, botao, confirmar } from "../../ui.js";
 import { icone } from "../../icones.js";
 import { CATEGORIAS_MATERIAL } from "../../constantes.js";
 import { lerCodigo, botaoLer, imprimirEtiquetas } from "../../codigos.js";
@@ -23,7 +23,7 @@ const unidadesDe = (i) => [[i.unidade, 1], ...(i.unidades_uso || []).filter((u) 
 
 export async function render(ctx, el) {
   const obra = ctx.obra.id;
-  const [itens, saldos, retiradas, movs, ferramentas, lotes] = await Promise.all([
+  const [itens, saldos, retiradas, movs, ferramentas, lotes, entregas] = await Promise.all([
     q(sb.from("itens").select("*").eq("ativo", true).neq("tipo", "ferramenta").order("nome")),
     q(sb.from("estoque_saldos").select("*").eq("obra_id", obra)),
     q(sb.from("retiradas").select("*, itens(nome, unidade, codigo), usuarios!retiradas_solicitante_id_fkey(nome_exibicao), ferramentas(nome, codigo)")
@@ -32,6 +32,7 @@ export async function render(ctx, el) {
       .eq("obra_id", obra).order("criado_em", { ascending: false }).limit(150)),
     q(sb.from("ferramentas").select("id, nome, codigo, usa_acessorio, estado").eq("usa_acessorio", true).order("nome")),
     ctx.financeiro ? q(sb.from("estoque_lotes").select("*, fornecedores(nome)").eq("obra_id", obra).gt("quantidade_restante", 0).order("criado_em")) : Promise.resolve([]),
+    q(sb.from("epi_entregas").select("*, itens(nome, unidade, epi_retornavel), usuarios!epi_entregas_usuario_id_fkey(nome_exibicao)").eq("obra_id", obra).order("entregue_em", { ascending: false }).limit(300)).catch(() => []),
   ]);
   const estornados = new Set(movs.filter((m) => m.estorno_de).map((m) => m.estorno_de));
   const recarregar = () => render(ctx, el);
@@ -40,6 +41,7 @@ export async function render(ctx, el) {
   const lotesDe = (id) => lotes.filter((l) => l.item_id === id);
   const valorDe = (id) => lotesDe(id).reduce((t, l) => t + l.quantidade_restante * l.custo_unitario, 0);
   const auxilio = { itens, saldoDe, ferramentas, recarregar };
+  const podeEntregar = (ctx.gestor || ctx.perms.responsavel) && pode;
 
   const lista = h("div");
   const desenhar = () => {
@@ -68,6 +70,7 @@ export async function render(ctx, el) {
           h("button", { type: "button", class: "fantasma", onclick: () => editarItem(i, recarregar), "aria-label": "Editar" }, icone("editar", { tam: 16 }))) } : null,
     ].filter(Boolean), filtrados, { vazio: "Nenhum material com esse filtro." }));
     ultimosFiltrados = filtrados;
+    if (filtroTipo === "epi") lista.append(painelEpi(ctx, { itens, entregas, saldoDe, podeEntregar, recarregar }));
   };
   let ultimosFiltrados = [];
   const campoBusca = h("input", { type: "search", placeholder: "Nome, código (MAT-…) ou código de barras", value: filtroTexto,
@@ -126,13 +129,18 @@ export async function render(ctx, el) {
       { t: "Quando", v: (r) => dataHora(r.criado_em) },
       { t: "Quem", v: (r) => r.usuarios?.nome_exibicao },
       { t: "Pedido", v: (r) => [`${r.tipo === "retirada" ? "Retirar" : "Devolver"} ${num(r.quantidade, 3)} ${r.itens.unidade} de ${r.itens.nome}`,
+          r.epi_alerta && r.status === "pendente" ? [h("br"), h("small", { class: "alerta" }, `⚠ ${r.epi_alerta}`)] : null,
+          r.epi_liberado_por ? [" ", selo("EPI liberada fora do prazo", "amarelo")] : null,
           r.unidade_informada && r.unidade_informada !== r.itens.unidade ? h("small", null, ` (${num(r.quantidade_informada, 3)} ${r.unidade_informada})`) : null,
           r.aberta ? [" ", selo("embalagem aberta", "amarelo")] : null] },
       { t: "Para", v: (r) => r.ferramentas ? `${r.ferramentas.nome} (${r.ferramentas.codigo})` : ctx.nomeEtapa(r.etapa_id) },
       { t: "Situação", v: (r) => [selo(...ST_RET[r.status]), r.observacao ? h("small", null, ` ${r.observacao}`) : null] },
       { t: "", v: (r) => r.status !== "pendente" ? null
           : ctx.gestor ? h("div", { class: "acoes-linha" },
-              botao("Aprovar", async () => { await rpc("decidir_retirada", { p_id: r.id, p_aprovar: true }); aviso("Aprovado e lançado."); recarregar(); }, "verde peq"),
+              botao(r.epi_alerta ? "Liberar EPI" : "Aprovar", async () => {
+                if (r.epi_alerta && !(await confirmar(`${r.epi_alerta}\n\nLiberar mesmo assim? Fica registrado que você liberou fora do prazo.`, { ok: "Liberar" }))) return;
+                await rpc("decidir_retirada", { p_id: r.id, p_aprovar: true, p_liberar_prazo: !!r.epi_alerta }); aviso("Aprovado e lançado."); recarregar();
+              }, r.epi_alerta ? "ouro peq" : "verde peq"),
               botao("Recusar", () => recusarRetirada(r, recarregar), "sec peq"))
           : r.solicitante_id === ctx.eu.id ? botao("Cancelar", async () => { await rpc("cancelar_retirada", { p_id: r.id }); recarregar(); }, "sec peq") : null },
     ], retiradas, { vazio: "Nenhum pedido." })),
@@ -179,6 +187,11 @@ function pedir(ctx, tipo, { itens, saldoDe, ferramentas, recarregar }, pre = nul
       h("span", null, `Saldo: ${num(s.quantidade, 3)} ${i.unidade}`,
         Number(s.aberto) > 0 && tipo === "retirada" ? h("strong", null, ` · Tem ${num(s.aberto, 3)} ${i.unidade} aberto: ele vai junto com o seu pedido.`) : null)) : null);
     if (i && s && Number(s.aberto) > 0 && tipo === "retirada" && !qtd.value) qtd.value = Number(s.aberto);
+    if (i?.tipo === "epi" && tipo === "retirada") {
+      campoEtapa.hidden = true;
+      Promise.all([rpc("ultima_epi", { p_obra: ctx.obra.id, p_usuario: ctx.eu.id, p_item: i.id }), rpc("epi_bloqueio", { p_obra: ctx.obra.id, p_item: i.id, p_usuario: ctx.eu.id })])
+        .then(([u, bloq]) => { if (item()?.id !== i.id) return; info.append(infoEpi(i, u, bloq, false)); }).catch(() => {});
+    } else campoEtapa.hidden = false;
   };
   selItem.addEventListener("change", atualizar);
 
@@ -344,7 +357,15 @@ function editarItem(i, recarregar) {
       { nome: "uso_geral", rotulo: "Uso", tipo: "select", valor: i?.uso_geral ? "1" : "0",
         opcoes: [["0", "Precisa informar a etapa ao retirar"], ["1", "Uso geral (pregos, parafusos…) — sem etapa"]] },
       { nome: "situacao", rotulo: "Situação", tipo: "select", valor: i?.situacao || "ativo", opcoes: [["ativo", "Ativo"], ["parado", "Material parado (não aparece nos pedidos)"]] },
+      { nome: "epi_retornavel", rotulo: "EPI: volta para o almoxarifado?", tipo: "select", valor: i?.epi_retornavel ? "1" : "0",
+        opcoes: [["0", "Não volta (bota, luva, máscara, protetor auricular)"], ["1", "Volta no fim da obra (capacete, cinto, óculos, cinto de segurança)"]] },
+      { nome: "epi_prazo_dias", rotulo: "EPI: prazo mínimo entre retiradas (dias)", tipo: "number", min: 1, valor: i?.epi_prazo_dias,
+        dica: "Ex.: bota 90 dias. Se a pessoa pedir antes, só o gestor libera. Em branco = sem prazo." },
+      { nome: "epi_ca", rotulo: "EPI: número do CA", valor: i?.epi_ca, placeholder: "CA 12345" },
     ], async (v) => {
+      v.epi_retornavel = v.tipo === "epi" && v.epi_retornavel === "1";
+      v.epi_prazo_dias = v.tipo === "epi" && v.epi_prazo_dias > 0 ? Math.round(v.epi_prazo_dias) : null;
+      v.epi_ca = v.tipo === "epi" ? v.epi_ca || null : null;
       v.estoque_minimo = v.estoque_minimo || 0;
       v.uso_geral = v.uso_geral === "1";
       v.codigo = v.codigo || null;
@@ -356,6 +377,11 @@ function editarItem(i, recarregar) {
       else await q(sb.from("itens").insert(v));
       fechar(); aviso("Material salvo."); recarregar();
     });
+    const ajustarEpi = () => {
+      const epi = form.querySelector("[name=tipo]").value === "epi";
+      for (const n of ["epi_retornavel", "epi_prazo_dias", "epi_ca"]) form.querySelector(`[name=${n}]`).closest(".campo").hidden = !epi;
+    };
+    form.querySelector("[name=tipo]").addEventListener("change", ajustarEpi); ajustarEpi();
     form.insertBefore(h("fieldset", null, h("legend", null, "Outras unidades de uso"),
       h("p", { class: "dica", style: { marginTop: 0 } }, "Compra em uma unidade e usa em outra. Ex.: 1 saco = 50 kg → unidade “kg”, quantos cabem “50”."),
       linhasUso, h("button", { type: "button", class: "sec peq", onclick: () => addUso() }, "+ Unidade de uso")), form.lastChild);
@@ -373,4 +399,100 @@ function estornar(m, recarregar) {
       await rpc("estornar_movimentacao", { p_id: m.id, p_motivo: v.motivo }); fechar(); aviso("Estornado."); recarregar();
     }, { botao: "Estornar" }),
   ]);
+}
+
+// ---------- EPI: quem está com cada uma, última retirada e prazo ----------
+const diasDesde = (d) => Math.max(0, Math.floor((Date.now() - new Date(d).getTime()) / 86400000));
+function infoEpi(i, ultima, bloqueio, gestor) {
+  return h("div", { class: "aviso-compra" + (bloqueio ? " epi-bloqueio" : "") }, icone(bloqueio ? "alerta" : "capacete"),
+    h("span", null,
+      ultima ? [`Última vez que pegou ${ultima.item_id === i.id ? "esta EPI" : `EPI (${ultima.item})`}: `, h("strong", null, `há ${ultima.dias} dia(s)`), ` em "${ultima.obra}" (${data(ultima.data)}).`]
+        : "Nunca pegou esta EPI nas suas obras.",
+      i.epi_prazo_dias ? h("small", null, ` Prazo mínimo: ${i.epi_prazo_dias} dias.`) : null,
+      bloqueio ? [h("br"), h("strong", null, gestor ? "Fora do prazo: marque a liberação abaixo para entregar." : "Fora do prazo: só sai com a liberação do gestor.")] : null,
+      i.epi_retornavel ? [h("br"), h("small", null, "Esta EPI volta para o almoxarifado no fim da obra.")] : null));
+}
+
+function painelEpi(ctx, { itens, entregas, saldoDe, podeEntregar, recarregar }) {
+  const comPessoas = entregas.filter((e) => e.retornavel && !e.devolvido_em);
+  const minhas = entregas.filter((e) => e.usuario_id === ctx.eu.id);
+  return h("div", { class: "pilha", style: { marginTop: "1rem" } },
+    podeEntregar ? h("div", { class: "acoes-linha" }, botao([icone("capacete", { tam: 18 }), " Entregar EPI"], () => entregarEpi(ctx, itens, saldoDe, recarregar), "ouro")) : null,
+    comPessoas.length ? h("div", { class: "aviso-compra" }, icone("alerta"), h("span", null, `${comPessoas.length} EPI(s) retornável(is) com a equipe. Recolha antes de finalizar a obra.`)) : null,
+    h("h3", { style: { margin: ".4rem 0 0" } }, "Com quem está (EPIs que voltam)"),
+    tabela([
+      { t: "Pessoa", v: (e) => h("strong", null, e.usuarios?.nome_exibicao) },
+      { t: "EPI", v: (e) => `${num(e.quantidade, 3)} ${e.itens?.unidade} · ${e.itens?.nome}` },
+      { t: "Desde", v: (e) => `${data(e.entregue_em)} (${diasDesde(e.entregue_em)} dias)` },
+      podeEntregar ? { t: "", v: (e) => botao("Receber de volta", () => receberEpi(e, recarregar), "sec peq") } : null,
+    ].filter(Boolean), comPessoas, { vazio: "Nenhuma EPI retornável com a equipe." }),
+    !ctx.gestor && !ctx.perms.responsavel ? [h("h3", { style: { margin: ".4rem 0 0" } }, "Minhas EPIs"), tabela([
+      { t: "EPI", v: (e) => e.itens?.nome }, { t: "Recebi em", v: (e) => `${data(e.entregue_em)} (${diasDesde(e.entregue_em)} dias)` },
+      { t: "Situação", v: (e) => e.devolvido_em ? selo("Devolvida", "cinza") : e.retornavel ? selo("Comigo · devolver no fim", "amarelo") : selo("É minha", "verde") },
+    ], minhas, { vazio: "Você ainda não recebeu EPI nesta obra." })] : null,
+    h("h3", { style: { margin: ".4rem 0 0" } }, "Entregas de EPI"),
+    tabela([
+      { t: "Quando", v: (e) => dataHora(e.entregue_em) },
+      { t: "Pessoa", v: (e) => e.usuarios?.nome_exibicao },
+      { t: "EPI", v: (e) => [`${num(e.quantidade, 3)} ${e.itens?.unidade} · ${e.itens?.nome}`, e.fora_do_prazo ? [" ", selo("liberada fora do prazo", "amarelo")] : null] },
+      { t: "Tipo", v: (e) => e.retornavel ? (e.devolvido_em ? selo(`Devolvida (${e.estado_devolucao})`, e.estado_devolucao === "bom" ? "verde" : "vermelho") : selo("Retornável", "azul")) : selo("Fica com a pessoa", "cinza") },
+    ], entregas.slice(0, 60), { vazio: "Nenhuma EPI entregue nesta obra." }));
+}
+
+function entregarEpi(ctx, itens, saldoDe, recarregar) {
+  const epis = itens.filter((i) => i.tipo === "epi" && i.situacao !== "parado");
+  if (!epis.length) throw new Error("Cadastre as EPIs em “+ Material” com o tipo EPI.");
+  const pessoa = h("select", null, [h("option", { value: "" }, "Escolha a pessoa…"), ...ctx.profissionais.map((m) => h("option", { value: m.usuario_id }, m.usuarios.nome_exibicao))]);
+  const epi = h("select", null, [h("option", { value: "" }, "Escolha a EPI…"), ...epis.map((i) => h("option", { value: i.id }, `${i.nome} (estoque ${num(saldoDe(i.id).quantidade, 3)} ${i.unidade})`))]);
+  const qtd = h("input", { type: "number", min: "1", step: "1", value: "1", inputmode: "numeric" });
+  const obs = h("input", { placeholder: "Tamanho, cor… (opcional)" });
+  const info = h("div");
+  const liberar = h("input", { type: "checkbox" });
+  const campoLiberar = h("label", { class: "check", hidden: true }, liberar, " Liberar fora do prazo (decisão do gestor)");
+  let bloqueio = null;
+  const atualizar = async () => {
+    limpar(info); campoLiberar.hidden = true; bloqueio = null;
+    const i = epis.find((x) => x.id === epi.value);
+    if (!pessoa.value) return;
+    const [geral, doItem, bloq] = await Promise.all([
+      rpc("ultima_epi", { p_obra: ctx.obra.id, p_usuario: pessoa.value }),
+      i ? rpc("ultima_epi", { p_obra: ctx.obra.id, p_usuario: pessoa.value, p_item: i.id }) : null,
+      i ? rpc("epi_bloqueio", { p_obra: ctx.obra.id, p_item: i.id, p_usuario: pessoa.value }) : null]).catch(() => [null, null, null]);
+    bloqueio = bloq;
+    limpar(info,
+      geral ? h("p", { class: "dica", style: { margin: 0 } }, `Última EPI desta pessoa: ${geral.item}, há ${geral.dias} dia(s), na obra "${geral.obra}".`) : h("p", { class: "dica", style: { margin: 0 } }, "Esta pessoa ainda não pegou EPI nas suas obras."),
+      i ? infoEpi(i, doItem, bloq, ctx.gestor) : null);
+    campoLiberar.hidden = !(bloq && ctx.gestor);
+  };
+  pessoa.addEventListener("change", atualizar); epi.addEventListener("change", atualizar);
+  modal("Entregar EPI", (fechar) => {
+    const btn = h("button", { type: "submit", class: "ouro" }, "Entregar");
+    return h("form", { class: "pilha", onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        if (!pessoa.value || !epi.value) throw new Error("Escolha a pessoa e a EPI.");
+        if (bloqueio && !ctx.gestor) throw new Error("Fora do prazo: só o gestor pode liberar.");
+        if (bloqueio && !liberar.checked) throw new Error("Fora do prazo: marque a liberação para entregar.");
+        btn.disabled = true;
+        await rpc("entregar_epi", { p_obra: ctx.obra.id, p_item: epi.value, p_usuario: pessoa.value, p_quantidade: Number(qtd.value || 1), p_liberar_prazo: liberar.checked, p_obs: obs.value || null });
+        fechar(); aviso("EPI entregue e baixada do estoque."); recarregar();
+      } catch (err) { aviso(err.message, "erro"); btn.disabled = false; }
+    } },
+      h("div", { class: "form" },
+        h("div", { class: "campo" }, h("label", null, "Para quem"), pessoa),
+        h("div", { class: "campo" }, h("label", null, "EPI"), epi),
+        h("div", { class: "campo" }, h("label", null, "Quantidade"), qtd),
+        h("div", { class: "campo" }, h("label", null, "Observação"), obs)),
+      info, campoLiberar,
+      h("div", { class: "acoes" }, btn));
+  }, { largo: true });
+}
+
+function receberEpi(e, recarregar) {
+  modal(`Receber ${e.itens?.nome} de ${e.usuarios?.nome_exibicao}`, (fechar) => formulario([
+    { nome: "estado", rotulo: "Como voltou", tipo: "select", opcoes: [["bom", "Em bom estado (volta para o estoque)"], ["danificado", "Danificada (não volta para o estoque)"], ["perdido", "Perdida / não devolveu"]] },
+    { nome: "obs", rotulo: "Observação" },
+  ], async (v) => {
+    await rpc("devolver_epi", { p_entrega: e.id, p_estado: v.estado, p_obs: v.obs }); fechar(); aviso("Devolução registrada."); recarregar();
+  }, { botao: "Confirmar" }));
 }

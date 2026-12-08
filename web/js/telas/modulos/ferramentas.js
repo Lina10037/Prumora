@@ -47,6 +47,7 @@ export async function render(ctx, el) {
           : botao("Iniciar uso", async () => { await rpc("iniciar_uso", { p_ferramenta: f.id, p_obra: obra }); aviso("Contando o tempo de uso."); recarregar(); }, "verde peq"));
       }
       if (f.plugs) acoes.push(controlePlug(f.plugs, recarregar));
+      if (ctx.gestor && f.eletrica && f.fonte_energia === "rede") acoes.push(botao([icone("raio", { tam: 14 }), f.plugs ? " Tomada" : " Configurar tomada"], () => configurarTomada(ctx, f, plugs, ferramentas, recarregar), "sec peq"));
       if (!["quebrada", "inativa", "alugada"].includes(f.estado)) acoes.push(botao("Informar quebra", () => quebra(ctx, f, recarregar), "fantasma peq"));
       if (ctx.gestor) {
         if (f.estado === "quebrada") acoes.push(botao("Enviar p/ manutenção", () => estado(f, "manutencao", recarregar, obra), "sec peq"), botao("Inativar", () => estado(f, "inativa", recarregar, obra), "fantasma peq"));
@@ -317,5 +318,79 @@ function editar(ctx, f, plugs, fornecedores, recarregar) {
       await q(sb.from("ferramentas").delete().eq("id", f.id)); fechar(); recarregar();
     }, "perigo peq"));
     return form;
+  }, { largo: true });
+}
+
+// ---------- tomada inteligente por ferramenta: passo a passo, vínculo e teste ----------
+async function testarTomada(plugId, saida) {
+  limpar(saida, h("p", { class: "dica" }, "Testando… (pode levar alguns segundos)"));
+  try {
+    const r = await funcao("plug", { plug_id: plugId, testar: true });
+    const l = r.leitura || {};
+    limpar(saida, h("div", { class: "nf-lida" + (l.online ? "" : " atencao") },
+      h("strong", null, l.online ? "✓ A tomada respondeu" : "A tomada está offline"),
+      h("span", null, `Situação: ${l.ligado === true ? "ligada" : l.ligado === false ? "desligada" : "—"} · Potência agora: ${l.potencia_w ?? "—"} W${l.tensao_v ? ` · ${l.tensao_v} V` : ""}`),
+      !l.online ? h("small", null, "Confira se ela está na tomada e no Wi-Fi 2,4 GHz da obra, e se aparece online no app Smart Life.") : null));
+  } catch (e) {
+    limpar(saida, h("div", { class: "nf-lida atencao" }, h("strong", null, "Não deu certo"), h("small", null, e.message)));
+  }
+}
+
+function configurarTomada(ctx, f, plugs, ferramentas, recarregar) {
+  const usadas = new Set(ferramentas.filter((x) => x.plug_id && x.id !== f.id).map((x) => x.plug_id));
+  const livres = plugs.filter((p) => !usadas.has(p.id) && p.id !== f.plug_id);
+  const amp = (f.potencia_w || 0) > 1000 ? 16 : 10;
+  const saida = h("div");
+  const passos = h("details", { open: !f.plug_id }, h("summary", null, h("strong", null, "Como configurar (passo a passo)")),
+    h("ol", { class: "passos" },
+      h("li", null, h("strong", null, "Compre a tomada certa: "), `tomada inteligente Wi-Fi compatível com Tuya / Smart Life (ex.: Avant Neo, Positivo, Ekaza) `,
+        h("strong", null, "com medição de energia"), `. ${f.potencia_w ? `Esta ferramenta tem ${f.potencia_w} W: ` : ""}acima de 1000 W use 16 A ou 20 A.`),
+      h("li", null, h("strong", null, "Instale no app Smart Life: "), "ligue a tomada, abra o app, toque em + e adicione. Use o Wi-Fi 2,4 GHz da obra."),
+      h("li", null, h("strong", null, "Ligue a conta ao Prumora (uma vez só): "), "na Tuya IoT Platform, no projeto do Prumora, vá em Devices → Link App Account e leia o QR Code com o app Smart Life. Quem instala o servidor coloca as chaves TUYA_CLIENT_ID e TUYA_CLIENT_SECRET no Supabase."),
+      h("li", null, h("strong", null, "Copie o Device ID: "), "no Smart Life, abra a tomada → ✎ (lápis) → Informações do dispositivo → ID virtual."),
+      h("li", null, h("strong", null, "Cole abaixo, salve e toque em Testar. "), "Pronto: a ferramenta passa a medir energia sozinha e pode ser ligada/desligada pelo app, respeitando o horário da obra.")));
+
+  modal(`Tomada da ${f.nome}`, (fechar) => {
+    const atual = f.plugs;
+    if (atual) {
+      return [passos,
+        h("div", { class: "nf-lida" }, h("strong", null, `Ligada à tomada “${atual.nome}” (${atual.amperagem} A)`),
+          h("span", null, `${atual.online ? "Online" : "Offline"} · ${atual.potencia_atual_w ?? "—"} W agora`)),
+        saida,
+        h("div", { class: "acoes-linha" },
+          botao("Testar tomada", () => testarTomada(atual.id, saida), "ouro"),
+          botao("Desligar da ferramenta", async () => {
+            await q(sb.from("ferramentas").update({ plug_id: null }).eq("id", f.id)); fechar(); aviso("Tomada desvinculada. Use Iniciar/Parar uso."); recarregar();
+          }, "sec"))];
+    }
+    const modo = h("select", null, h("option", { value: "nova" }, "Cadastrar tomada nova"), livres.length ? h("option", { value: "existente" }, "Usar uma tomada já cadastrada") : null);
+    const existente = h("select", null, livres.map((p) => h("option", { value: p.id }, `${p.nome} (${p.amperagem} A)`)));
+    const nome = h("input", { value: `Tomada ${f.nome}`.slice(0, 60) });
+    const device = h("input", { placeholder: "Ex.: eb1234abcd5678efgh", autocapitalize: "none", autocomplete: "off" });
+    const ampSel = h("select", null, [10, 16, 20].map((a) => h("option", { value: a, selected: a === amp }, `${a} A`)));
+    const cNova = h("div", { class: "form" }, h("div", { class: "campo" }, h("label", null, "Nome"), nome),
+      h("div", { class: "campo" }, h("label", null, "Device ID (ID virtual)"), device), h("div", { class: "campo" }, h("label", null, "Amperagem da tomada"), ampSel));
+    const cExist = h("div", { class: "campo", hidden: true }, h("label", null, "Tomada"), existente);
+    modo.addEventListener("change", () => { cNova.hidden = modo.value !== "nova"; cExist.hidden = modo.value === "nova"; });
+    const btn = h("button", { type: "submit", class: "ouro" }, "Salvar e testar");
+    return [passos, h("form", { class: "pilha", onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        btn.disabled = true;
+        let plugId = existente.value;
+        if (modo.value === "nova") {
+          if (!device.value.trim()) throw new Error("Cole o Device ID da tomada.");
+          if ((f.potencia_w || 0) > 1000 && Number(ampSel.value) < 16) throw new Error("Ferramenta acima de 1000 W precisa de tomada de 16 A ou 20 A.");
+          const p = await q(sb.from("plugs").insert({ obra_id: ctx.obra.id, nome: nome.value.trim() || `Tomada ${f.nome}`, device_id: device.value.trim(), amperagem: Number(ampSel.value), plataforma: "tuya" }).select("id").single());
+          plugId = p.id;
+        }
+        await q(sb.from("ferramentas").update({ plug_id: plugId, medir_consumo: true }).eq("id", f.id));
+        aviso("Tomada ligada à ferramenta. Testando…");
+        await testarTomada(plugId, saida);
+        btn.textContent = "Concluir"; btn.disabled = false; btn.type = "button"; btn.onclick = () => { fechar(); recarregar(); };
+      } catch (err) { aviso(err.message, "erro"); btn.disabled = false; }
+    } },
+      h("div", { class: "campo" }, h("label", null, "Tomada"), modo), cNova, cExist, saida,
+      h("div", { class: "acoes" }, btn))];
   }, { largo: true });
 }

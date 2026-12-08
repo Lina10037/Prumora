@@ -3,6 +3,7 @@ import { h, limpar, barra, selo, tabela, kpi, cartao } from "../../ui.js";
 import { icone } from "../../icones.js";
 import { rosca, barrasH, evolucao, CORES } from "../../graficos.js";
 import { secaoGanhos } from "../ganhos.js";
+import { carregarMidias, verImagem } from "../midias.js";
 
 export async function render(ctx, el) {
   const r = await rpc("resumo_obra", { p_obra: ctx.obra.id });
@@ -52,6 +53,14 @@ export async function render(ctx, el) {
       { t: "Mínimo", v: (x) => `${num(x.minimo, 3)} ${x.unidade}`, classe: "num" },
     ], r.alertas_estoque)) : null;
 
+  const midias = await carregarMidias(o.id).catch(() => []);
+  const plantas = midias.filter((m) => !m.etapa_id && !m.tarefa_id && ["planta", "3d"].includes(m.categoria) && m.img).slice(0, 4);
+  const tem360 = midias.some((m) => m.categoria === "360");
+  const projeto = plantas.length || tem360 ? cartao("Planta e projeto", h("a", { href: link("projeto") }, "Ver tudo"),
+    plantas.length ? h("div", { class: "midias-grade" }, plantas.map((m) => h("button", { type: "button", class: "midia", onclick: () => verImagem(m) },
+      h("img", { src: m.img, alt: m.titulo || "", loading: "lazy" }), m.titulo ? h("span", null, m.titulo) : null))) : null,
+    tem360 ? h("a", { href: link("projeto"), class: "botao-link" }, "Ver visualização 360° / 3D") : null) : null;
+
   if (!r.custos) {
     return limpar(el,
       h("div", { class: "kpis" },
@@ -59,7 +68,7 @@ export async function render(ctx, el) {
         kpi("Minhas tarefas", String(p.minhas_tarefas), "em aberto", "azul"),
         kpi("Para receber", String(p.entregas_previstas), "compras / entregas", "verde"),
         kpi("Ferramentas comigo", String(p.ferramentas_emprestadas), null)),
-      h("div", { class: "duas largura-7-5" }, h("div", { class: "pilha" }, etapas, alertas), h("div", { class: "pilha" }, pendencias, local)),
+      h("div", { class: "duas largura-7-5" }, h("div", { class: "pilha" }, projeto, etapas, alertas), h("div", { class: "pilha" }, pendencias, local)),
       await secaoGanhos(() => render(ctx, el), { obraId: ctx.obra.id }).catch(() => null));
   }
 
@@ -113,5 +122,5 @@ export async function render(ctx, el) {
     h("div", { class: "duas", style: { marginBottom: "1rem" } }, distribuicao, resumo),
     h("div", { class: "duas largura-7-5" },
       h("div", { class: "pilha" }, etapas, porEtapa, energia),
-      h("div", { class: "pilha" }, pendencias, alertas, local)));
+      h("div", { class: "pilha" }, projeto, pendencias, alertas, local)));
 }

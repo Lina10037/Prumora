@@ -1,10 +1,14 @@
 // Ordem de Serviço (O.S.) de uma tarefa, pronta para imprimir ou salvar em PDF
-import { sb, data, dataHora, hoje } from "../../sb.js";
+import { sb, data, dataHora, hoje, urlsAssinadas } from "../../sb.js";
 import { h } from "../../ui.js";
 import { nomeEsp } from "../../constantes.js";
 
 export async function imprimirOS(ctx, t, etapas) {
   const { data: apont } = await sb.from("apontamentos").select("*, usuarios(nome_exibicao)").eq("tarefa_id", t.id).order("data");
+  const { data: refs } = await sb.from("midias").select("*").or(`tarefa_id.eq.${t.id},etapa_id.eq.${t.etapa_id}`);
+  const urls = await urlsAssinadas("fotos", (refs || []).map((m) => m.caminho));
+  const imgsRef = (refs || []).filter((m) => m.caminho && urls[m.caminho]).slice(0, 4);
+  const linksRef = (refs || []).filter((m) => m.url);
   const etapa = etapas.find((e) => e.id === t.etapa_id);
   const pai = etapa && etapas.find((e) => e.id === etapa.parent_id);
   const num = `OS-${t.id.slice(0, 8).toUpperCase()}`;
@@ -26,6 +30,9 @@ export async function imprimirOS(ctx, t, etapas) {
       linha("Andamento", `${t.percentual}%`)),
     h("h3", null, "Descrição do serviço"),
     h("div", { class: "os-caixa" }, t.descricao || " "),
+    imgsRef.length || linksRef.length ? [h("h3", null, "Modelo / referência"),
+      imgsRef.length ? h("div", { class: "os-refs" }, imgsRef.map((m) => h("figure", null, h("img", { src: urls[m.caminho], alt: "" }), m.titulo ? h("figcaption", null, m.titulo) : null))) : null,
+      linksRef.map((m) => h("p", { class: "os-link" }, `${m.titulo || "Link"}: ${m.url}`))] : null,
     h("h3", null, "Registros de trabalho"),
     (apont || []).length
       ? h("table", { class: "os-tabela grade" }, h("tr", null, h("th", null, "Data"), h("th", null, "Profissional"), h("th", null, "Situação"), h("th", null, "Obs.")),

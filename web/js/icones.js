@@ -32,6 +32,18 @@ const P = {
   busca: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4.2-4.2",
   codigo: "M3 5v14M6 5v14M9 5v14M12 5v14M15 5v14M18 5v14M21 5v14M3 5V3h4M21 5V3h-4M3 19v2h4M21 19v2h-4",
   dinheiro: "M3 7h18v10H3zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 10v4M18 10v4",
+  calculadora: "M6 3h12v18H6zM8.5 6h7v3h-7zM9 13h.01M12 13h.01M15 13h.01M9 16h.01M12 16h.01M15 16h.01M9 19h.01M12 19h3",
+  nivel: "M2 9h20v6H2zM9 9v6M15 9v6M12 11.2a.8.8 0 1 0 0 1.6.8.8 0 0 0 0-1.6z",
+  esquadro: "M4 4v16h16zM8 12v4h4",
+  grade: "M4 4h16v16H4zM4 10h16M4 15h16M10 4v16M15 4v16",
+  pincel: "M4 4h12v5H4zM16 6.5h3v5h-8v3M10 14.5h2v6h-2z",
+  escada: "M4 20h4v-4h4v-4h4V8h4V4",
+  telhado: "M2 12l10-8 10 8M5 10v10h14V10",
+  regua: "M3 15l12-12 6 6-12 12zM7 11l2 2M10 8l2 2M13 5l2 2",
+  planta: "M3 3h18v18H3zM3 12h8V3M11 16v5M15 12h6M15 12v4",
+  cubo: "M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10",
+  link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+  capacete: "M4 16a8 8 0 0 1 16 0M2 16h20v3H2zM12 5v4M8.5 7.5l1.5 3M15.5 7.5l-1.5 3",
   olho: "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
 };
 

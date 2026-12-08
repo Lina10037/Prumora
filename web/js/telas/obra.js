@@ -13,10 +13,12 @@ const MODULOS = {
   equipe:       { t: "Equipe",            i: "equipe",       m: () => import("./modulos/equipe.js"),       gestor: true },
   ferramentas:  { t: "Ferramentas",       i: "ferramentas",  m: () => import("./modulos/ferramentas.js") },
   diario:       { t: "Diário e fotos",    i: "diario",       m: () => import("./modulos/diario.js") },
+  projeto:      { t: "Planta e projeto",  i: "planta",       m: () => import("./modulos/projeto.js") },
   financeiro:   { t: "Financeiro",        i: "financeiro",   m: () => import("./modulos/financeiro.js") },
   fornecedores: { t: "Fornecedores",      i: "caminhao",     m: () => import("./modulos/fornecedores.js"), gestor: true },
   auditoria:    { t: "Auditoria",         i: "auditoria",    m: () => import("./modulos/auditoria.js"),    gestor: true },
   ajustes:      { t: "Dados da obra",     i: "ajustes",      m: () => import("./modulos/ajustes.js"),      gestor: true },
+  kit:          { t: "Ferramentas do app", i: "calculadora", m: () => import("./kit.js") },
 };
 
 // ---- tempo real: quando alguém muda algo nesta obra, a tela atual se atualiza ----
