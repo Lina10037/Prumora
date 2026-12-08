@@ -61,10 +61,12 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
+          # O Maven Central às vezes responde 429 (muitas requisições): tenta até 3 vezes
+          tentar() { for n in 1 2 3; do "$@" && return 0; echo "Falhou (tentativa $n), aguardando..."; sleep $((n*30)); done; return 1; }
           if [ -n "$KEYSTORE_B64" ]; then
             echo "Assinando com a chave de produção (secrets)."
             echo "$KEYSTORE_B64" | base64 -d > $RUNNER_TEMP/prumora.keystore
-            ./gradlew assembleRelease --no-daemon \
+            tentar ./gradlew assembleRelease --no-daemon \
               -Pandroid.injected.signing.store.file=$RUNNER_TEMP/prumora.keystore \
               -Pandroid.injected.signing.store.password="$KEYSTORE_SENHA" \
               -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
@@ -73,7 +75,7 @@ jobs:
           else
             echo "Sem chave de produção: usando a chave fixa de teste do repositório."
             mkdir -p ~/.android && cp ../android-config/debug.keystore ~/.android/debug.keystore
-            ./gradlew assembleDebug --no-daemon
+            tentar ./gradlew assembleDebug --no-daemon
             cp app/build/outputs/apk/debug/app-debug.apk ../Prumora.apk
           fi
 
