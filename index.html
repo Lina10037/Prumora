@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14304d">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Prumora">
+  <meta name="description" content="Prumora: gestão de obra com etapas, equipe, almoxarifado, compras com nota fiscal, ferramentas e custos em tempo real.">
+  <title>Prumora — gestão de obra</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="icones/icone-192.png">
+  <link rel="apple-touch-icon" href="icones/icone-192.png">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div id="offline" hidden>Sem conexão. Os dados ficam no servidor: reconecte para ver e salvar.</div>
+  <div id="casca">
+    <aside id="lateral" hidden></aside>
+    <div id="principal">
+      <header id="topo" hidden>
+        <a href="#/inicio" id="topo-voltar" aria-label="Voltar" hidden></a>
+        <a href="#/inicio" class="marca"><img src="icones/icone-48.png" alt="" width="28" height="28"><span>Prumora</span></a>
+        <div id="topo-titulo"></div>
+        <nav class="topo-acoes">
+          <a href="#/notificacoes" id="link-sino" aria-label="Notificações"><span id="ico-sino"></span><span id="contador-sino" hidden></span></a>
+          <a href="#/conta" id="link-conta" aria-label="Minha conta"><span class="avatar" id="avatar">?</span></a>
+        </nav>
+      </header>
+      <main id="app"><p class="carregando">Carregando…</p></main>
+    </div>
+  </div>
+  <button id="fab" type="button" hidden></button>
+  <nav id="barra-inferior" hidden aria-label="Navegação principal"></nav>
+  <div id="avisos" aria-live="polite"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
