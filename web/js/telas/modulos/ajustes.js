@@ -131,6 +131,12 @@ export async function render(ctx, el) {
         aviso("Tarifa cadastrada."); recarregar();
       }, { botao: "Adicionar tarifa", classe: podeCfg ? "" : "bloqueado" })),
 
+    ctx.gestor ? secao("Histórico de movimentações do estoque",
+      h("p", { class: "dica" }, "Limpa a lista de movimentações do Almoxarifado desta obra. O saldo do estoque e os custos no financeiro continuam certos; a limpeza fica registrada na auditoria."),
+      h("div", { class: "acoes-linha" },
+        botao("Limpar mais de 30 dias", () => limparMov(o, 30), "sec"),
+        botao("Limpar mais de 90 dias", () => limparMov(o, 90), "sec"),
+        botao("Limpar tudo", () => limparMov(o, null), "perigo"))) : null,
     secao("Tomadas inteligentes",
       h("p", { class: "dica" }, "O Device ID fica no app Smart Life/Avant Neo (Dispositivo > ✎ > Informações) ou na Tuya IoT Platform. Ferramentas acima de 1000 W: só tomadas de 16A ou 20A."),
       h("p", { class: "dica" }, "Para configurar a tomada de uma ferramenta específica, com passo a passo e teste: abra ", h("a", { href: `#/obra/${o.id}/ferramentas` }, "Ferramentas"), " e toque em “Configurar tomada” na ferramenta."),
@@ -180,4 +186,11 @@ function liberar(ctx, recarregar) {
       p_motivo: v.motivo, p_fim: new Date(v.fim).toISOString() });
     fechar(); aviso("Edição liberada."); recarregar();
   }, { botao: "Liberar" }));
+}
+
+async function limparMov(o, dias) {
+  const ate = dias ? new Date(Date.now() - dias * 86400000).toISOString() : null;
+  if (!(await confirmar(dias ? `Limpar as movimentações com mais de ${dias} dias de "${o.nome}"?` : `Limpar TODO o histórico de movimentações de "${o.nome}"? O saldo do estoque não muda.`, { perigo: true, ok: "Limpar" }))) return;
+  const n = await rpc("limpar_movimentacoes", { p_obra: o.id, p_ate: ate });
+  aviso(n ? `${n} movimentação(ões) tirada(s) do histórico.` : "Nada para limpar nesse período.");
 }

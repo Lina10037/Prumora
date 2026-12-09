@@ -1,7 +1,7 @@
 import { sb, q, rpc, num, moeda, data, dataHora } from "../../sb.js";
 import { h, limpar, cartao, tabela, selo, modal, formulario, aviso, botao, confirmar } from "../../ui.js";
 import { icone } from "../../icones.js";
-import { CATEGORIAS_MATERIAL } from "../../constantes.js";
+import { CATEGORIAS_MATERIAL, numReq } from "../../constantes.js";
 import { lerCodigo, botaoLer, imprimirEtiquetas } from "../../codigos.js";
 
 const TIPOS_ITEM = [["consumivel", "Material / consumível"], ["epi", "EPI"], ["acessorio", "Acessório de ferramenta (desgaste)"]];
@@ -23,15 +23,16 @@ const unidadesDe = (i) => [[i.unidade, 1], ...(i.unidades_uso || []).filter((u) 
 
 export async function render(ctx, el) {
   const obra = ctx.obra.id;
-  const [itens, saldos, retiradas, movs, ferramentas, lotes, entregas] = await Promise.all([
+  const [itens, saldos, retiradas, movs, ferramentas, lotes, reqs, entregas] = await Promise.all([
     q(sb.from("itens").select("*").eq("ativo", true).neq("tipo", "ferramenta").order("nome")),
     q(sb.from("estoque_saldos").select("*").eq("obra_id", obra)),
     q(sb.from("retiradas").select("*, itens(nome, unidade, codigo), usuarios!retiradas_solicitante_id_fkey(nome_exibicao), ferramentas(nome, codigo)")
       .eq("obra_id", obra).order("criado_em", { ascending: false }).limit(100)),
     q(sb.from("movimentacoes").select("*, itens(nome, unidade, codigo), usuarios!movimentacoes_usuario_id_fkey(nome_exibicao), ferramentas(nome, codigo)")
-      .eq("obra_id", obra).order("criado_em", { ascending: false }).limit(150)),
+      .eq("obra_id", obra).is("arquivada_em", null).order("criado_em", { ascending: false }).limit(150)),
     q(sb.from("ferramentas").select("id, nome, codigo, usa_acessorio, estado").eq("usa_acessorio", true).order("nome")),
     ctx.financeiro ? q(sb.from("estoque_lotes").select("*, fornecedores(nome)").eq("obra_id", obra).gt("quantidade_restante", 0).order("criado_em")) : Promise.resolve([]),
+    q(sb.from("requisicoes").select("id, numero").eq("obra_id", obra)).catch(() => []),
     q(sb.from("epi_entregas").select("*, itens(nome, unidade, epi_retornavel), usuarios!epi_entregas_usuario_id_fkey(nome_exibicao)").eq("obra_id", obra).order("entregue_em", { ascending: false }).limit(300)).catch(() => []),
   ]);
   const estornados = new Set(movs.filter((m) => m.estorno_de).map((m) => m.estorno_de));
@@ -154,6 +155,7 @@ export async function render(ctx, el) {
       { t: "Material", v: (m) => [h("code", null, m.itens.codigo), ` ${m.itens.nome}`] },
       { t: "Qtd.", v: (m) => h("span", { class: m.sinal > 0 ? "positivo" : "" }, `${m.sinal > 0 ? "+" : "−"}${num(m.quantidade, 3)} ${m.itens.unidade}`), classe: "num" },
       ctx.financeiro ? { t: "Custo un.", v: (m) => m.custo_unitario === null ? "—" : moeda(m.custo_unitario), classe: "num" } : null,
+      { t: "Requisição", v: (m) => m.origem_tipo === "requisicao" ? h("code", null, numReq(reqs.find((r) => r.id === m.origem_id)?.numero)) : m.origem_tipo === "retirada" ? "Retirada" : m.origem_tipo === "epi" ? "EPI" : "—" },
       { t: "Onde", v: (m) => m.ferramentas ? `${m.ferramentas.nome} (${m.ferramentas.codigo})` : ctx.nomeEtapa(m.etapa_id) },
       { t: "Por", v: (m) => m.usuarios?.nome_exibicao || "—" },
       { t: "Obs.", v: (m) => m.motivo || "" },

@@ -1,7 +1,7 @@
 import { sb, q, rpc, num, moeda, data, dataHora, hoje, enviarImagem, urlsAssinadas } from "../../sb.js";
 import { h, limpar, tabela, selo, modal, formulario, aviso, botao, confirmar } from "../../ui.js";
 import { icone } from "../../icones.js";
-import { FORMAS_COMPRA, nomeFormaCompra, FORMAS_PARCELADAS, FORMAS_A_VISTA } from "../../constantes.js";
+import { FORMAS_COMPRA, nomeFormaCompra, FORMAS_PARCELADAS, FORMAS_A_VISTA, numReq } from "../../constantes.js";
 import { botaoLer, lerChaveNF, formatarChave, soNumeros } from "../../codigos.js";
 import { acharPorCodigo } from "./almoxarifado.js";
 
@@ -94,7 +94,7 @@ function cartaoReq(ctx, r, { itens, fornecedores, rec, notas, recarregar, parcel
   return h("article", { class: "req" },
     h("div", { class: "req-topo" },
       h("div", null,
-        h("div", { class: "titulo" }, `Requisição de ${r.solicitante?.nome_exibicao || "—"}`),
+        h("div", { class: "titulo" }, h("code", null, numReq(r.numero)), ` Requisição de ${r.solicitante?.nome_exibicao || "—"}`),
         h("small", null, `${dataHora(r.criado_em)} · ${ctx.nomeEtapa(r.etapa_id)}${r.observacao ? " · " + r.observacao : ""}`)),
       h("div", { class: "acoes-linha" }, selo(...ST[r.status]), selo(`Urgência ${URG[r.urgencia]}`, r.urgencia === "alta" ? "vermelho" : "cinza"))),
     fluxo(r.status),

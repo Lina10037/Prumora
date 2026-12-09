@@ -134,6 +134,11 @@ async function inicioProfissional(app) {
     q(sb.from("obra_membros").select("funcao, etapas, obras(*, etapas(percentual, parent_id))")
       .eq("usuario_id", estado.eu.id).eq("status", "ativo").eq("papel", "profissional")),
   ]);
+  // conta de gestor no modo profissional: as obras que ele mesmo criou também aparecem, para fazer as tarefas
+  if (estado.eu.perfil === "gestor") {
+    const proprias = await q(sb.from("obras").select("*, etapas(percentual, parent_id)").eq("gestor_id", estado.eu.id).neq("status", "finalizada").order("criado_em", { ascending: false })).catch(() => []);
+    for (const o of proprias) if (!vinculos.some((v) => v.obras?.id === o.id)) vinculos.unshift({ funcao: "Sua obra · você é o gestor", etapas: [], obras: o, propria: true });
+  }
   const recarregar = () => telaInicio(app);
   const [capas, propostas, ganhos, pendVinc] = await Promise.all([
     urlsAssinadas("fotos", vinculos.map((v) => v.obras?.foto_capa)),
@@ -150,7 +155,7 @@ async function inicioProfissional(app) {
           estado.eu.codigo ? [" · código ", h("strong", null, estado.eu.codigo)] : null)),
       trocaModo(app)),
     estado.eu.perfil === "gestor" ? h("div", { class: "aviso-compra" }, icone("ferramentas"),
-      h("span", null, "Você está no modo profissional: vê as obras em que outro gestor chamou você. Para ver e criar as suas obras, toque em ", h("strong", null, "Gestor"), ".")) : null,
+      h("span", null, "Modo profissional: aqui estão as obras em que outro gestor chamou você e as suas, para você mesmo fazer as tarefas. Para criar obra e ver custos e pagamentos, toque em ", h("strong", null, "Gestor"), ".")) : null,
     pendVinc,
     convites.length ? secao(`Convites (${convites.length})`, convites.map((c) => cartaoConvite(c, app))) : null,
     h("h2", null, "Minhas obras"),

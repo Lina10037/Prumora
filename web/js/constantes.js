@@ -28,6 +28,8 @@ export const COBRANCA = [["diaria", "Por dia"], ["semanal", "Por semana"], ["men
 export const CATEGORIAS_MATERIAL = ["Cimento e argamassa", "Areia, pedra e agregados", "Ferragem e aço", "Blocos e tijolos", "Elétrica",
   "Hidráulica", "Acabamento e revestimento", "Pintura", "Madeira", "Fixação (pregos, parafusos)", "Impermeabilização", "EPI", "Acessórios de ferramentas", "Outros"];
 
+export const numReq = (n) => (n ? `REQ-${String(n).padStart(4, "0")}` : "REQ");
+
 export const FORMAS_COMPRA = [
   ["pix", "Pix (à vista)"], ["dinheiro", "Dinheiro (à vista)"], ["debito", "Cartão de débito"], ["transferencia", "Transferência (à vista)"],
   ["credito", "Cartão de crédito"], ["boleto", "Boleto"], ["fiado", "Fiado (paga depois)"], ["crediario", "Crediário do fornecedor"],
