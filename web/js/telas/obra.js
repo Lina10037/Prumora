@@ -3,6 +3,7 @@ import { h, limpar, carregando, selo } from "../ui.js";
 import { icone } from "../icones.js";
 import { estado } from "../app.js";
 import { STATUS_OBRA } from "./inicio.js";
+import { ESPECIALIDADES } from "../constantes.js";
 import { lateralObra, definirTitulo, barraObra, definirFab } from "../layout.js";
 
 const MODULOS = {
@@ -55,13 +56,21 @@ function agendarAtualizacao(motivo) {
 
 export async function telaObra(app, obraId, aba) {
   limpar(app, carregando());
-  const [obra, perms, etapas, membros] = await Promise.all([
+  const [obra, permsBase, etapas, membros] = await Promise.all([
     q(sb.from("obras").select("*").eq("id", obraId).single()),
     rpc("minhas_permissoes", { p_obra: obraId }),
     q(sb.from("etapas").select("*").eq("obra_id", obraId).order("numero")),
     q(sb.from("obra_membros").select("*, usuarios(id, usuario, nome_exibicao, codigo)").eq("obra_id", obraId).order("entrou_em")),
   ]);
+  const perms = { ...permsBase };
   if (!perms.gestor && !perms.membro) throw new Error("Você não tem acesso a esta obra.");
+  // Gestor no modo profissional: a obra dele abre com a tela e os botões de profissional
+  const comoProfissional = perms.gestor && estado.eu.perfil === "gestor" && estado.eu.modo === "profissional";
+  if (comoProfissional) {
+    perms.gestor = false; perms.financeiro = false; perms.membro = true;
+    perms.funcao = perms.funcao || "Gestor trabalhando como profissional";
+    if (!perms.especialidades?.length) perms.especialidades = ESPECIALIDADES.map(([k]) => k);
+  }
 
   // Etapas principais e subetapas, em ordem (1, 1.1, 1.2, 2, ...)
   const raizes = etapas.filter((e) => !e.parent_id).sort((a, b) => a.numero - b.numero);
@@ -79,7 +88,7 @@ export async function telaObra(app, obraId, aba) {
     pode: (modulo) => !!perms.editar?.[modulo],
     nomeEtapa: (id) => { const e = etapas.find((x) => x.id === id); return e ? `${codigo(e)} ${e.nome}` : "—"; },
     opcoesEtapas: () => ordenadas.map((e) => [e.id, `${e.parent_id ? "\u00a0\u00a0\u00a0" : ""}${codigo(e)} ${e.nome}`]),
-    nomePessoa: (id) => id === obra.gestor_id && perms.gestor ? estado.eu.nome_exibicao
+    nomePessoa: (id) => id === obra.gestor_id && id === estado.eu.id ? estado.eu.nome_exibicao
       : membros.find((m) => m.usuario_id === id)?.usuarios?.nome_exibicao || (id ? "Gestor" : null),
     recarregar: () => telaObra(app, obraId, aba),
     fab: (acao) => definirFab(acao),
@@ -121,8 +130,15 @@ export async function telaObra(app, obraId, aba) {
         h("div", null, h("small", null, obra.nome), h("h1", null, MODULOS[aba].t)),
         selo(st, cor));
 
+  const faixaModo = comoProfissional ? h("div", { class: "aviso-compra" }, icone("ferramentas"),
+    h("span", null, "Você está vendo esta obra como profissional (com os mesmos botões da equipe). Para administrar, ",
+      h("button", { type: "button", class: "fantasma peq", onclick: async (e) => {
+        e.currentTarget.disabled = true;
+        await rpc("definir_modo", { p_modo: "gestor" }); estado.eu.modo = "gestor"; telaObra(app, obraId, aba);
+      } }, "volte para o modo Gestor"), ".")) : null;
   limpar(app,
     heroi,
+    faixaModo,
     obra.status === "finalizada"
       ? h("div", { class: "faixa-finalizada" }, icone("alerta"),
           h("div", null, h("strong", null, "Obra finalizada — somente leitura."),
